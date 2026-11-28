@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SiKeMas: Pencatatan Keluar Masuk Kas</title>
+  <script>
+    (function () {
+      var saved = localStorage.getItem("sikemas_theme");
+      var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+      document.documentElement.dataset.theme = saved === "dark" || saved === "light" ? saved : (prefersDark ? "dark" : "light");
+    })();
+  </script>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Langsung ke konten utama</a>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand-group">
+        <a href="/" class="brand-name">SiKeMas</a>
+        <p class="brand-desc">Catatan keluar masuk kas dan modal</p>
+      </div>
+      <nav class="topbar-actions" aria-label="Utilitas aplikasi">
+        <a id="pma-link" class="btn btn-outline" href="http://localhost:8081" target="_blank" rel="noopener noreferrer">
+          Buka phpMyAdmin
+        </a>
+        <button id="theme-toggle" type="button" class="btn btn-outline" aria-pressed="false">
+          Mode Gelap
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main-content" class="container page-main" tabindex="-1">
+    <section class="balance-strip" aria-labelledby="balance-heading">
+      <div class="balance-focal">
+        <h1 id="balance-heading" class="balance-label">Saldo Kas Saat Ini</h1>
+        <p id="saldo-saat-ini" class="balance-amount tabular">Rp 0</p>
+        <p id="jumlah-transaksi-info" class="balance-meta">Memuat ringkasan kas...</p>
+      </div>
+
+      <dl class="balance-breakdown">
+        <div class="breakdown-item">
+          <dt>Total Modal Awal</dt>
+          <dd id="total-modal-awal" class="tabular value-in">Rp 0</dd>
+        </div>
+        <div class="breakdown-item">
+          <dt>Total Tambah Saldo</dt>
+          <dd id="total-masuk" class="tabular value-in">+ Rp 0</dd>
+        </div>
+        <div class="breakdown-item">
+          <dt>Total Uang Keluar</dt>
+          <dd id="total-keluar" class="tabular value-out">- Rp 0</dd>
+        </div>
+      </dl>
+    </section>
+
+    <div class="workspace-grid">
+      <section class="panel form-panel" aria-labelledby="form-heading">
+        <h2 id="form-heading" class="panel-title">Catat Transaksi Kas</h2>
+
+        <div class="mode-tabs" role="tablist" aria-label="Pilih jenis transaksi kas">
+          <button
+            type="button"
+            role="tab"
+            id="tab-modal_awal"
+            class="mode-tab"
+            data-jenis="modal_awal"
+            aria-selected="true"
+            tabindex="0"
+          >Modal Awal</button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-masuk"
+            class="mode-tab"
+            data-jenis="masuk"
+            aria-selected="false"
+            tabindex="-1"
+          >Tambah Saldo</button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-keluar"
+            class="mode-tab"
+            data-jenis="keluar"
+            aria-selected="false"
+            tabindex="-1"
+          >Keluarkan Uang</button>
+        </div>
+
+        <form id="tx-form" class="tx-form" novalidate>
+          <p id="mode-helper" class="mode-helper">
+            Catat dana awal yang tersedia di kas sebelum transaksi berjalan.
+          </p>
+
+          <div id="form-feedback" class="feedback" role="status" aria-live="polite" hidden></div>
+
+          <div class="form-row-pair">
+            <div class="field">
+              <label for="tx-nominal">Nominal (Rp)</label>
+              <input
+                id="tx-nominal"
+                name="nominal"
+                type="number"
+                inputmode="numeric"
+                min="1"
+                step="1"
+                placeholder="Contoh: 500000"
+                required
+                aria-describedby="tx-nominal-err"
+              >
+              <p id="tx-nominal-err" class="field-error" role="alert" hidden></p>
+            </div>
+
+            <div class="field">
+              <label for="tx-tanggal">Tanggal</label>
+              <input
+                id="tx-tanggal"
+                name="tanggal"
+                type="date"
+                required
+                aria-describedby="tx-tanggal-err"
+              >
+              <p id="tx-tanggal-err" class="field-error" role="alert" hidden></p>
+            </div>
+          </div>
+
+          <div class="field">
+            <label id="tx-keterangan-label" for="tx-keterangan">Keterangan Modal Awal</label>
+            <textarea
+              id="tx-keterangan"
+              name="keterangan"
+              rows="3"
+              maxlength="255"
+              placeholder="Contoh: Modal kas awal toko hari ini"
+              required
+              aria-describedby="tx-keterangan-err"
+            ></textarea>
+            <p id="tx-keterangan-err" class="field-error" role="alert" hidden></p>
+          </div>
+
+          <button id="tx-submit" type="submit" class="btn btn-primary btn-full">
+            Simpan Modal Awal
+          </button>
+        </form>
+      </section>
+
+      <section class="panel ledger-panel" aria-labelledby="ledger-heading">
+        <div class="ledger-header">
+          <div>
+            <h2 id="ledger-heading" class="panel-title">Riwayat Mutasi Kas</h2>
+            <p id="ledger-count-info" class="panel-subtitle">Menampilkan catatan keluar masuk uang</p>
+          </div>
+          <button id="refresh-btn" type="button" class="btn btn-outline">
+            Muat Ulang
+          </button>
+        </div>
+
+        <div class="ledger-controls">
+          <div class="filter-group" role="group" aria-label="Filter jenis transaksi">
+            <button type="button" class="filter-btn is-active" data-filter="semua" aria-pressed="true">Semua</button>
+            <button type="button" class="filter-btn" data-filter="modal_awal" aria-pressed="false">Modal Awal</button>
+            <button type="button" class="filter-btn" data-filter="masuk" aria-pressed="false">Uang Masuk</button>
+            <button type="button" class="filter-btn" data-filter="keluar" aria-pressed="false">Uang Keluar</button>
+          </div>
+
+          <div class="search-field">
+            <label for="search-input" class="sr-only">Cari asal uang atau alasan pengeluaran</label>
+            <input
+              id="search-input"
+              type="search"
+              placeholder="Cari keterangan, asal uang, atau alasan..."
+            >
+          </div>
+        </div>
+
+        <div id="ledger-loading" class="state-box" role="status" aria-live="polite">
+          Memuat catatan kas dari MariaDB...
+        </div>
+
+        <div id="ledger-error" class="state-box state-error" role="alert" hidden>
+          <p id="ledger-error-text">Gagal memuat data dari server.</p>
+          <button id="retry-btn" type="button" class="btn btn-outline">Coba Lagi</button>
+        </div>
+
+        <div id="ledger-empty" class="state-box state-empty" hidden>
+          <p id="ledger-empty-text">Belum ada catatan kas.</p>
+          <button id="empty-action-btn" type="button" class="btn btn-primary">Isi Modal Awal</button>
+        </div>
+
+        <div id="ledger-table-wrap" class="table-wrap" hidden>
+          <table class="ledger-table">
+            <thead>
+              <tr>
+                <th scope="col">Tanggal</th>
+                <th scope="col">Jenis &amp; Keterangan</th>
+                <th scope="col" class="col-num">Nominal</th>
+                <th scope="col" class="col-num">Saldo Setelah</th>
+                <th scope="col" class="col-actions">Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="ledger-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <p>SiKeMas: Pencatatan Kas Lokal (Go, MariaDB, dan phpMyAdmin via Docker)</p>
+    </div>
+  </footer>
+
+  <dialog id="edit-dialog" class="modal" aria-labelledby="edit-dialog-title">
+    <form id="edit-form" class="modal-form" method="dialog" novalidate>
+      <div class="modal-header">
+        <h3 id="edit-dialog-title">Ubah Transaksi</h3>
+        <button id="edit-close-btn" type="button" class="btn btn-outline btn-compact" aria-label="Tutup dialog edit">
+          Tutup
+        </button>
+      </div>
+
+      <div id="edit-feedback" class="feedback" role="alert" hidden></div>
+
+      <input type="hidden" id="edit-id">
+
+      <div class="field">
+        <label for="edit-jenis">Jenis Transaksi</label>
+        <select id="edit-jenis" name="jenis" required>
+          <option value="modal_awal">Modal Awal</option>
+          <option value="masuk">Tambah Saldo (Uang Masuk)</option>
+          <option value="keluar">Keluarkan Uang (Pengeluaran)</option>
+        </select>
+      </div>
+
+      <div class="form-row-pair">
+        <div class="field">
+          <label for="edit-nominal">Nominal (Rp)</label>
+          <input
+            id="edit-nominal"
+            name="nominal"
+            type="number"
+            inputmode="numeric"
+            min="1"
+            step="1"
+            required
+            aria-describedby="edit-nominal-err"
+          >
+          <p id="edit-nominal-err" class="field-error" role="alert" hidden></p>
+        </div>
+
+        <div class="field">
+          <label for="edit-tanggal">Tanggal</label>
+          <input
+            id="edit-tanggal"
+            name="tanggal"
+            type="date"
+            required
+            aria-describedby="edit-tanggal-err"
+          >
+          <p id="edit-tanggal-err" class="field-error" role="alert" hidden></p>
+        </div>
+      </div>
+
+      <div class="field">
+        <label id="edit-keterangan-label" for="edit-keterangan">Keterangan</label>
+        <textarea
+          id="edit-keterangan"
+          name="keterangan"
+          rows="3"
+          maxlength="255"
+          required
+          aria-describedby="edit-keterangan-err"
+        ></textarea>
+        <p id="edit-keterangan-err" class="field-error" role="alert" hidden></p>
+      </div>
+
+      <div class="modal-actions">
+        <button id="edit-cancel-btn" type="button" class="btn btn-outline">Batal</button>
+        <button id="edit-save-btn" type="submit" class="btn btn-primary">Simpan Perubahan</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="delete-dialog" class="modal" aria-labelledby="delete-dialog-title">
+    <div class="modal-form">
+      <div class="modal-header">
+        <h3 id="delete-dialog-title">Hapus Transaksi</h3>
+        <button id="delete-close-btn" type="button" class="btn btn-outline btn-compact" aria-label="Tutup konfirmasi hapus">
+          Tutup
+        </button>
+      </div>
+
+      <p id="delete-summary" class="delete-summary"></p>
+      <div id="delete-feedback" class="feedback" role="alert" hidden></div>
+
+      <div class="modal-actions">
+        <button id="delete-cancel-btn" type="button" class="btn btn-outline">Batal</button>
+        <button id="delete-confirm-btn" type="button" class="btn btn-danger">Ya, Hapus Transaksi</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="status-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+  <script src="/app.js" defer></script>
+</body>
+</html>
