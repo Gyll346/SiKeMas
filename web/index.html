@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SiKeMas: Pencatatan Keluar Masuk Kas</title>
+  <link rel="icon" type="image/png" href="/logo.png">
   <script src="/theme.js"></script>
   <link rel="stylesheet" href="/app.css">
 </head>
@@ -13,7 +14,10 @@
   <header class="topbar">
     <div class="container topbar-inner">
       <div class="brand-group">
-        <a href="/" class="brand-name">SiKeMas</a>
+        <a href="/" class="brand-name">
+          <img src="/logo.png" alt="" width="34" height="34" class="brand-logo">
+          <span>SiKeMas</span>
+        </a>
         <p class="brand-desc">Catatan keluar masuk kas dan modal</p>
       </div>
       <div class="topbar-actions">
@@ -42,7 +46,7 @@
 
         <div class="field">
           <label for="login-username">Username</label>
-          <input id="login-username" name="username" type="text" autocomplete="username" required>
+          <input id="login-username" name="username" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required>
         </div>
 
         <div class="field">
@@ -272,8 +276,12 @@
   </main>
 
   <footer class="site-footer">
-    <div class="container">
-      <p>SiKeMas: Pencatatan Kas Lokal (Go, MariaDB, dan phpMyAdmin via Docker)</p>
+    <div class="container footer-inner">
+      <p>&copy; 2026 SiKeMas. Developed by ragyl.alf.</p>
+      <p class="footer-meta">
+        <span class="footer-creds">Akun awal: <code>admin</code> / <code>sikemas123</code> (segera ganti via Ubah Akun)</span>
+        <span class="footer-version tabular">Versi 1.1.2</span>
+      </p>
     </div>
   </footer>
 
@@ -374,7 +382,7 @@
       <div id="pass-feedback" class="feedback" role="alert" hidden></div>
       <div class="field">
         <label for="pass-username">Nama Pengguna (3 sampai 60 karakter)</label>
-        <input id="pass-username" type="text" autocomplete="username" minlength="3" maxlength="60" required>
+        <input id="pass-username" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" minlength="3" maxlength="60" required>
       </div>
       <div class="field">
         <label for="pass-old">Password Saat Ini (wajib untuk konfirmasi)</label>
@@ -422,6 +430,7 @@
     </form>
   </dialog>
 
+  <script src="/local-api.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>

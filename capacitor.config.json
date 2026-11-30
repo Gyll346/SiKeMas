@@ -1,0 +1,8 @@
+{
+  "appId": "com.sikemas.app",
+  "appName": "SiKeMas",
+  "webDir": "web",
+  "android": {
+    "allowMixedContent": false
+  }
+}

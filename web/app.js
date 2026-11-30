@@ -615,7 +615,22 @@
     renderPagination();
   }
 
+  function isOfflineNative() {
+    return Boolean(window.sikemasLocal && window.sikemasLocal.isNativeOffline());
+  }
+
   async function apiRequest(url, options) {
+    if (isOfflineNative()) {
+      try {
+        return await window.sikemasLocal.request(url, options);
+      } catch (err) {
+        if (err && err.status === 401 && state.user) {
+          setAuthScreen(null);
+          showFeedback(el.loginFeedback, err.message || "Sesi berakhir, silakan masuk kembali.", true);
+        }
+        throw err;
+      }
+    }
     const res = await fetch(url, options);
     const data = await res.json().catch(function () {
       return {};
@@ -719,17 +734,24 @@
 
   async function initSession() {
     try {
-      const res = await fetch("/api/me");
-      if (!res.ok) {
-        setAuthScreen(null);
-        return;
+      let user;
+      if (isOfflineNative()) {
+        user = await window.sikemasLocal.request("/api/me");
+      } else {
+        const res = await fetch("/api/me");
+        if (!res.ok) {
+          setAuthScreen(null);
+          return;
+        }
+        user = await res.json();
       }
-      const user = await res.json();
       setAuthScreen(user);
       await loadLedger(1);
     } catch (err) {
       setAuthScreen(null);
-      showFeedback(el.loginFeedback, "Server belum terjangkau: " + err.message, true);
+      if (err && err.status !== 401) {
+        showFeedback(el.loginFeedback, "Server belum terjangkau: " + err.message, true);
+      }
     }
   }
 
@@ -752,14 +774,23 @@
       }
       el.loginSubmit.disabled = true;
       try {
-        const res = await fetch("/api/login", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ username: username, password: password }),
-        });
-        const data = await res.json().catch(function () { return {}; });
-        if (!res.ok) {
-          throw new Error(data.error || "Gagal masuk.");
+        let data;
+        if (isOfflineNative()) {
+          data = await window.sikemasLocal.request("/api/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username: username, password: password }),
+          });
+        } else {
+          const res = await fetch("/api/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username: username, password: password }),
+          });
+          data = await res.json().catch(function () { return {}; });
+          if (!res.ok) {
+            throw new Error(data.error || "Gagal masuk.");
+          }
         }
         setAuthScreen(data);
         await loadLedger(1);
@@ -771,9 +802,49 @@
     });
 
     el.logoutBtn.addEventListener("click", async function () {
-      await fetch("/api/logout", { method: "POST" }).catch(function () {});
+      if (isOfflineNative()) {
+        await window.sikemasLocal.request("/api/logout", { method: "POST" }).catch(function () {});
+      } else {
+        await fetch("/api/logout", { method: "POST" }).catch(function () {});
+      }
       state.items = [];
+      hideFeedback(el.loginFeedback);
       setAuthScreen(null);
+    });
+
+    el.exportCsvLink.addEventListener("click", async function (e) {
+      if (!isOfflineNative()) return;
+      e.preventDefault();
+      try {
+        const qs = buildFilterQuery(null);
+        const res = await window.sikemasLocal.request("/api/transaksi/export" + (qs ? "?" + qs : ""), { method: "GET" });
+        const filename = "sikemas-mutasi-" + todayISO().replace(/-/g, "") + ".csv";
+        const plugins = window.Capacitor && window.Capacitor.Plugins;
+        if (plugins && plugins.Filesystem && plugins.Share) {
+          await plugins.Filesystem.writeFile({
+            path: filename,
+            data: res.csv,
+            directory: "CACHE",
+            encoding: "utf8",
+          });
+          const uriRes = await plugins.Filesystem.getUri({ path: filename, directory: "CACHE" });
+          await plugins.Share.share({
+            title: "Ekspor Mutasi Kas SiKeMas",
+            url: uriRes.uri,
+          });
+        } else {
+          const blob = new Blob([res.csv], { type: "text/csv;charset=utf-8;" });
+          const dlUrl = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = dlUrl;
+          a.download = filename;
+          a.click();
+          URL.revokeObjectURL(dlUrl);
+        }
+      } catch (err) {
+        if (err && /cancel/i.test(String(err.message || ""))) return;
+        showFeedback(el.formFeedback, "Gagal mengekspor CSV: " + err.message, true);
+      }
     });
 
     el.tabs.forEach(function (tab, idx) {

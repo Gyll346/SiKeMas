@@ -49,3 +49,16 @@ Untuk menjalankan pengujian integrasi penuh terhadap MariaDB pada database terpi
 ```powershell
 $env:SIKEMAS_TEST_DB="sikemas_test"; go test -v ./...
 ```
+
+## Build Aplikasi Android (APK Offline)
+
+Antarmuka di folder `web/` juga dibungkus menggunakan Capacitor agar dapat berjalan 100% offline di Android (data disimpan di IndexedDB perangkat, ekspor CSV memakai penyimpanan/bagikan Android) tanpa mengganggu server Go lokal.
+
+```powershell
+npx.cmd cap sync android
+.\android\gradlew.bat -p android assembleRelease --no-daemon
+```
+
+File hasil build berada di `android\app\build\outputs\apk\release\app-release.apk` (dan salinan rilis di `dist-apk\SiKeMas-v1.1.2.apk`).
+
+**Penting untuk update versi:** simpan file `android\sikemas-release.keystore` dan `android\keystore.properties` (tidak ikut ter-commit di git). Saat merilis pembaruan berikutnya, naikkan `versionCode` dan `versionName` di `android\app\build.gradle` lalu sign dengan keystore yang sama agar data kas pengguna tidak hilang saat menimpa `.apk` lama.
