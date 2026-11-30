@@ -1,6 +1,8 @@
 # SiKeMas
 
-Aplikasi CRUD pencatatan keluar masuk uang kas berbasis **Go** (dijalankan di server lokal), **MariaDB**, dan **phpMyAdmin** (dijalankan melalui Docker).
+Aplikasi CRUD pencatatan keluar masuk uang kas berbasis **Go** (dijalankan di server lokal), **MariaDB**, dan **phpMyAdmin** (dijalankan melalui Docker), serta tersedia sebagai aplikasi **Android APK offline**.
+
+- **Unduh APK Android (Versi saat ini: `v1.1.2`):** [Download dari GitHub Releases](https://github.com/Gyll346/SiKeMas/releases/latest) (file `SiKeMas-v1.1.2.apk`)
 
 ## Fitur Utama
 
@@ -59,6 +61,6 @@ npx.cmd cap sync android
 .\android\gradlew.bat -p android assembleRelease --no-daemon
 ```
 
-File hasil build berada di `android\app\build\outputs\apk\release\app-release.apk` (dan salinan rilis di `dist-apk\SiKeMas-v1.1.2.apk`).
+File hasil build berada di `android\app\build\outputs\apk\release\app-release.apk` (dan salinan rilis di `dist-apk\SiKeMas-v1.1.2.apk`, ter-ignore dari Git agar riwayat repo tetap ringan). Untuk membagikan versi terbaru, unggah file `.apk` tersebut ke **GitHub Releases** pada tag rilis (misalnya `v1.1.2`).
 
 **Penting untuk update versi:** simpan file `android\sikemas-release.keystore` dan `android\keystore.properties` (tidak ikut ter-commit di git). Saat merilis pembaruan berikutnya, naikkan `versionCode` dan `versionName` di `android\app\build.gradle` lalu sign dengan keystore yang sama agar data kas pengguna tidak hilang saat menimpa `.apk` lama.
