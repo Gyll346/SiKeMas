@@ -384,15 +384,42 @@
       </div>
       <div class="field">
         <label for="pass-old">Password Saat Ini (wajib untuk konfirmasi)</label>
-        <input id="pass-old" type="password" autocomplete="current-password" required>
+        <div class="password-box">
+          <input id="pass-old" type="password" autocomplete="current-password" required>
+          <button type="button" class="eye-toggle" data-password-target="pass-old" data-label="password saat ini" aria-pressed="false" aria-label="Tampilkan password saat ini">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
+              <circle cx="12" cy="12" r="3"/>
+              <line class="eye-slash" x1="3" y1="3" x2="21" y2="21"/>
+            </svg>
+          </button>
+        </div>
       </div>
       <div class="field">
         <label for="pass-new">Password Baru (opsional, minimal 6 karakter)</label>
-        <input id="pass-new" type="password" autocomplete="new-password" minlength="6">
+        <div class="password-box">
+          <input id="pass-new" type="password" autocomplete="new-password" minlength="6">
+          <button type="button" class="eye-toggle" data-password-target="pass-new" data-label="password baru" aria-pressed="false" aria-label="Tampilkan password baru">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
+              <circle cx="12" cy="12" r="3"/>
+              <line class="eye-slash" x1="3" y1="3" x2="21" y2="21"/>
+            </svg>
+          </button>
+        </div>
       </div>
       <div class="field">
         <label for="pass-confirm">Ulangi Password Baru</label>
-        <input id="pass-confirm" type="password" autocomplete="new-password" minlength="6">
+        <div class="password-box">
+          <input id="pass-confirm" type="password" autocomplete="new-password" minlength="6">
+          <button type="button" class="eye-toggle" data-password-target="pass-confirm" data-label="konfirmasi password baru" aria-pressed="false" aria-label="Tampilkan konfirmasi password baru">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
+              <circle cx="12" cy="12" r="3"/>
+              <line class="eye-slash" x1="3" y1="3" x2="21" y2="21"/>
+            </svg>
+          </button>
+        </div>
       </div>
       <div class="modal-actions">
         <button id="pass-cancel-btn" type="button" class="btn btn-outline">Batal</button>

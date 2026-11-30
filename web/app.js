@@ -254,6 +254,19 @@
     });
   }
 
+  function setPasswordVisible(btn, show) {
+    const input = document.getElementById(btn.dataset.passwordTarget);
+    if (input) input.type = show ? "text" : "password";
+    btn.setAttribute("aria-pressed", String(show));
+    btn.setAttribute("aria-label", (show ? "Sembunyikan " : "Tampilkan ") + (btn.dataset.label || "password"));
+  }
+
+  function resetPasswordVisibility(container) {
+    container.querySelectorAll(".eye-toggle").forEach(function (btn) {
+      setPasswordVisible(btn, false);
+    });
+  }
+
   function setMode(jenis) {
     if (!MODE_META[jenis]) return;
     state.mode = jenis;
@@ -841,7 +854,10 @@
       el.passDialog,
       [el.passCloseBtn, el.passCancelBtn],
       function () { return state.passReturnFocus; },
-      function () { state.passReturnFocus = null; }
+      function () {
+        state.passReturnFocus = null;
+        resetPasswordVisibility(el.passForm);
+      }
     );
 
     el.editForm.addEventListener("submit", async function (e) {
@@ -943,12 +959,21 @@
     el.openPassBtn.addEventListener("click", function () {
       state.passReturnFocus = el.openPassBtn;
       hideFeedback(el.passFeedback);
+      resetPasswordVisibility(el.passForm);
       el.passUsername.value = state.user ? state.user.username : "";
       el.passOld.value = "";
       el.passNew.value = "";
       el.passConfirm.value = "";
       el.passDialog.showModal();
       el.passUsername.focus();
+    });
+
+    el.passForm.querySelectorAll(".eye-toggle").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const input = document.getElementById(btn.dataset.passwordTarget);
+        if (!input) return;
+        setPasswordVisible(btn, input.type === "password");
+      });
     });
 
     el.passForm.addEventListener("submit", async function (e) {

@@ -450,6 +450,41 @@ body {
   border-width: 2px;
 }
 
+.password-box {
+  position: relative;
+}
+
+.password-box input {
+  min-height: 46px;
+  padding-right: 48px;
+}
+
+.eye-toggle {
+  position: absolute;
+  top: 50%;
+  right: 1px;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.eye-toggle:hover {
+  color: var(--text);
+  background-color: var(--surface-2);
+}
+
+.eye-toggle[aria-pressed="false"] .eye-slash {
+  display: none;
+}
+
 .field-error {
   margin: 0;
   font-size: 0.875rem;
