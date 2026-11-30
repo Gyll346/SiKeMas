@@ -613,6 +613,7 @@ func (s *appServer) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 		var akunNama, jenis, ket string
 		var tgl time.Time
 		if err := rows.Scan(&id, &akunNama, &jenis, &nominal, &ket, &tgl, &saldoSetelah); err != nil {
+			log.Printf("gagal memindai baris ekspor csv: %v", err)
 			break
 		}
 		_ = cw.Write([]string{
@@ -624,6 +625,9 @@ func (s *appServer) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 			strconv.FormatInt(saldoSetelah, 10),
 			sanitizeCSVCell(ket),
 		})
+	}
+	if err := rows.Err(); err != nil {
+		log.Printf("gagal menyelesaikan iterasi ekspor csv: %v", err)
 	}
 	cw.Flush()
 }
@@ -1406,8 +1410,9 @@ func dumpDatabaseSQL(ctx context.Context, db *sql.DB) (string, error) {
 	defer tx.Rollback()
 
 	var b strings.Builder
-	b.WriteString("-- SiKeMas SQL Backup: " + time.Now().Format(time.RFC3339) + "\n")
-	b.WriteString("SET FOREIGN_KEY_CHECKS=0;\n\n")
+	b.WriteString("-- SiKeMas SQL Backup: ")
+	b.WriteString(time.Now().Format(time.RFC3339))
+	b.WriteString("\nSET FOREIGN_KEY_CHECKS=0;\n\n")
 	b.WriteString(`CREATE TABLE IF NOT EXISTS akun_kas (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   nama VARCHAR(80) NOT NULL,
