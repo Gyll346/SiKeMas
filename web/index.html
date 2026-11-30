@@ -24,7 +24,7 @@
       </div>
       <div class="topbar-actions">
         <div id="auth-actions" class="topbar-actions" hidden>
-          <button id="open-pass-btn" type="button" class="btn btn-outline">Ganti Password</button>
+          <button id="open-pass-btn" type="button" class="btn btn-outline">Ubah Akun</button>
           <a id="backup-link" class="btn btn-outline" href="/api/backup">Unduh Backup</a>
           <button id="logout-btn" type="button" class="btn btn-outline">Keluar</button>
         </div>
@@ -374,25 +374,29 @@
   <dialog id="pass-dialog" class="modal" aria-labelledby="pass-dialog-title">
     <form id="pass-form" class="modal-form" method="dialog" novalidate>
       <div class="modal-header">
-        <h3 id="pass-dialog-title">Ganti Password</h3>
-        <button id="pass-close-btn" type="button" class="btn btn-outline btn-compact" aria-label="Tutup dialog ganti password">Tutup</button>
+        <h3 id="pass-dialog-title">Ubah Nama Pengguna &amp; Password</h3>
+        <button id="pass-close-btn" type="button" class="btn btn-outline btn-compact" aria-label="Tutup dialog akun pengguna">Tutup</button>
       </div>
       <div id="pass-feedback" class="feedback" role="alert" hidden></div>
       <div class="field">
-        <label for="pass-old">Password Lama</label>
+        <label for="pass-username">Nama Pengguna (3 sampai 60 karakter)</label>
+        <input id="pass-username" type="text" autocomplete="username" minlength="3" maxlength="60" required>
+      </div>
+      <div class="field">
+        <label for="pass-old">Password Saat Ini (wajib untuk konfirmasi)</label>
         <input id="pass-old" type="password" autocomplete="current-password" required>
       </div>
       <div class="field">
-        <label for="pass-new">Password Baru (minimal 6 karakter)</label>
-        <input id="pass-new" type="password" autocomplete="new-password" minlength="6" required>
+        <label for="pass-new">Password Baru (opsional, minimal 6 karakter)</label>
+        <input id="pass-new" type="password" autocomplete="new-password" minlength="6">
       </div>
       <div class="field">
         <label for="pass-confirm">Ulangi Password Baru</label>
-        <input id="pass-confirm" type="password" autocomplete="new-password" minlength="6" required>
+        <input id="pass-confirm" type="password" autocomplete="new-password" minlength="6">
       </div>
       <div class="modal-actions">
         <button id="pass-cancel-btn" type="button" class="btn btn-outline">Batal</button>
-        <button id="pass-save-btn" type="submit" class="btn btn-primary">Simpan Password</button>
+        <button id="pass-save-btn" type="submit" class="btn btn-primary">Simpan Perubahan</button>
       </div>
     </form>
   </dialog>

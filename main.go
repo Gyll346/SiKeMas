@@ -164,7 +164,7 @@ func (s *appServer) routes() http.Handler {
 	mux.HandleFunc("POST /api/logout", s.handleLogout)
 
 	mux.HandleFunc("GET /api/me", s.requireAuth(s.handleMe))
-	mux.HandleFunc("PUT /api/password", s.requireAuth(s.handleChangePassword))
+	mux.HandleFunc("PUT /api/me", s.requireAuth(s.handleUpdateMe))
 	mux.HandleFunc("GET /api/akun", s.requireAuth(s.handleListAkun))
 	mux.HandleFunc("POST /api/akun", s.requireAuth(s.handleCreateAkun))
 	mux.HandleFunc("DELETE /api/akun/{id}", s.requireAuth(s.handleDeleteAkun))
@@ -298,9 +298,10 @@ func (s *appServer) handleMe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, user)
 }
 
-func (s *appServer) handleChangePassword(w http.ResponseWriter, r *http.Request) {
+func (s *appServer) handleUpdateMe(w http.ResponseWriter, r *http.Request) {
 	user, _ := r.Context().Value(userContextKey).(AuthUser)
 	var in struct {
+		Username     string `json:"username"`
 		PasswordLama string `json:"password_lama"`
 		PasswordBaru string `json:"password_baru"`
 	}
@@ -308,8 +309,20 @@ func (s *appServer) handleChangePassword(w http.ResponseWriter, r *http.Request)
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if in.PasswordLama == "" || len(in.PasswordBaru) < 6 || len(in.PasswordBaru) > 128 {
-		writeJSONError(w, http.StatusBadRequest, "Password lama wajib diisi dan password baru minimal 6 karakter.")
+	in.Username = strings.TrimSpace(in.Username)
+	if in.Username == "" {
+		in.Username = user.Username
+	}
+	if utf8.RuneCountInString(in.Username) < 3 || utf8.RuneCountInString(in.Username) > 60 {
+		writeJSONError(w, http.StatusBadRequest, "Nama pengguna harus 3 sampai 60 karakter.")
+		return
+	}
+	if in.PasswordLama == "" {
+		writeJSONError(w, http.StatusBadRequest, "Password saat ini wajib diisi untuk menyimpan perubahan.")
+		return
+	}
+	if in.PasswordBaru != "" && (len(in.PasswordBaru) < 6 || len(in.PasswordBaru) > 128) {
+		writeJSONError(w, http.StatusBadRequest, "Password baru minimal 6 karakter.")
 		return
 	}
 
@@ -322,25 +335,39 @@ func (s *appServer) handleChangePassword(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if !verifyPassword(in.PasswordLama, storedHash) {
-		writeJSONError(w, http.StatusUnauthorized, "Password lama salah.")
+		writeJSONError(w, http.StatusUnauthorized, "Password saat ini salah.")
 		return
 	}
 
-	newHash, err := hashPassword(in.PasswordBaru)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "Gagal memproses password baru.")
+	nextHash := storedHash
+	if in.PasswordBaru != "" {
+		h, err := hashPassword(in.PasswordBaru)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "Gagal memproses password baru.")
+			return
+		}
+		nextHash = h
+	}
+
+	if _, err := s.db.ExecContext(ctx, `UPDATE pengguna SET username = ?, password_hash = ? WHERE id = ?`, in.Username, nextHash, user.ID); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "duplicate") {
+			writeJSONError(w, http.StatusConflict, "Nama pengguna sudah digunakan.")
+			return
+		}
+		writeJSONError(w, http.StatusInternalServerError, "Gagal menyimpan perubahan akun.")
 		return
 	}
 
-	if _, err := s.db.ExecContext(ctx, `UPDATE pengguna SET password_hash = ? WHERE id = ?`, newHash, user.ID); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "Gagal menyimpan password baru.")
-		return
+	if in.PasswordBaru != "" {
+		if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" {
+			_, _ = s.db.ExecContext(ctx, `DELETE FROM sesi WHERE pengguna_id = ? AND token <> ?`, user.ID, c.Value)
+		}
 	}
-
-	if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" {
-		_, _ = s.db.ExecContext(ctx, `DELETE FROM sesi WHERE pengguna_id = ? AND token <> ?`, user.ID, c.Value)
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"message": "Password berhasil diperbarui."})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id":       user.ID,
+		"username": in.Username,
+		"message":  "Akun pengguna berhasil diperbarui.",
+	})
 }
 
 func (s *appServer) handleListAkun(w http.ResponseWriter, r *http.Request) {

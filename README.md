@@ -4,7 +4,7 @@ Aplikasi CRUD pencatatan keluar masuk uang kas berbasis **Go** (dijalankan di se
 
 ## Fitur Utama
 
-- **Autentikasi Session/Cookie:** login menggunakan akun default (`admin` / `sikemas123`) serta fitur **Ganti Password** dari UI.
+- **Autentikasi Session/Cookie:** login menggunakan akun default (`admin` / `sikemas123`) serta fitur **Ubah Akun** untuk mengganti nama pengguna dan password dari UI.
 - **Multi-Akun Kas & Transfer:** pisahkan saldo antara **Kas Tunai**, **Rekening Bank**, atau akun kas tambahan lain, serta transfer saldo antar akun secara atomik.
 - **Pencatatan Kas:** input **Modal Awal**, **Tambah Saldo** (dengan sumber asal uang), dan **Keluarkan Uang** (dengan alasan penggunaan dan proteksi agar saldo akun tidak negatif).
 - **Filter Rentang Tanggal, Pencarian & Rekap Periode:** filter berdasarkan akun, jenis, kata kunci, dan rentang tanggal (`dari` hingga `sampai`) beserta rekap masuk/keluar/neto periode.

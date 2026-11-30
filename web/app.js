@@ -155,6 +155,7 @@
     akunSaveBtn: document.getElementById("akun-save-btn"),
     passDialog: document.getElementById("pass-dialog"),
     passForm: document.getElementById("pass-form"),
+    passUsername: document.getElementById("pass-username"),
     passOld: document.getElementById("pass-old"),
     passNew: document.getElementById("pass-new"),
     passConfirm: document.getElementById("pass-confirm"),
@@ -942,25 +943,32 @@
     el.openPassBtn.addEventListener("click", function () {
       state.passReturnFocus = el.openPassBtn;
       hideFeedback(el.passFeedback);
+      el.passUsername.value = state.user ? state.user.username : "";
       el.passOld.value = "";
       el.passNew.value = "";
       el.passConfirm.value = "";
       el.passDialog.showModal();
-      el.passOld.focus();
+      el.passUsername.focus();
     });
 
     el.passForm.addEventListener("submit", async function (e) {
       e.preventDefault();
       hideFeedback(el.passFeedback);
+      const nextUsername = el.passUsername.value.trim();
       const oldPass = el.passOld.value;
       const newPass = el.passNew.value;
       const confirmPass = el.passConfirm.value;
+      if (nextUsername.length < 3) {
+        showFeedback(el.passFeedback, "Nama pengguna minimal 3 karakter.", true);
+        el.passUsername.focus();
+        return;
+      }
       if (!oldPass) {
-        showFeedback(el.passFeedback, "Password lama wajib diisi.", true);
+        showFeedback(el.passFeedback, "Password saat ini wajib diisi.", true);
         el.passOld.focus();
         return;
       }
-      if (newPass.length < 6) {
+      if ((newPass || confirmPass) && newPass.length < 6) {
         showFeedback(el.passFeedback, "Password baru minimal 6 karakter.", true);
         el.passNew.focus();
         return;
@@ -970,15 +978,24 @@
         el.passConfirm.focus();
         return;
       }
+      if (state.user && nextUsername === state.user.username && !newPass) {
+        showFeedback(el.passFeedback, "Belum ada perubahan nama pengguna atau password baru.", true);
+        return;
+      }
       el.passSaveBtn.disabled = true;
       try {
-        const res = await apiRequest("/api/password", {
+        const res = await apiRequest("/api/me", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ password_lama: oldPass, password_baru: newPass }),
+          body: JSON.stringify({
+            username: nextUsername,
+            password_lama: oldPass,
+            password_baru: newPass,
+          }),
         });
+        setAuthScreen({ id: res.id, username: res.username });
         el.passDialog.close();
-        showFeedback(el.formFeedback, res.message || "Password berhasil diperbarui.", false);
+        showFeedback(el.formFeedback, res.message || "Akun pengguna berhasil diperbarui.", false);
       } catch (err) {
         showFeedback(el.passFeedback, err.message, true);
       } finally {

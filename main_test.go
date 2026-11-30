@@ -220,27 +220,35 @@ func TestEndToEndWithIsolatedMariaDB(t *testing.T) {
 		t.Fatalf("DELETE empty akun expected 200, got %d: %s", rDelAkun.Code, rDelAkun.Body.String())
 	}
 
-	// 11. Ganti password (password lama salah ditolak 401, valid berhasil 200 & bisa login)
-	rBadPass := doJSON(http.MethodPut, "/api/password", map[string]any{
+	// 11. Ganti nama pengguna & password lewat PUT /api/me
+	rBadPass := doJSON(http.MethodPut, "/api/me", map[string]any{
+		"username":      "kasir_baru",
 		"password_lama": "salah123",
-		"password_baru": "barupass123",
 	})
 	if rBadPass.Code != http.StatusUnauthorized {
-		t.Fatalf("expected 401 for wrong old password, got %d", rBadPass.Code)
+		t.Fatalf("expected 401 for wrong current password, got %d", rBadPass.Code)
 	}
-	rGoodPass := doJSON(http.MethodPut, "/api/password", map[string]any{
+	rUpdateName := doJSON(http.MethodPut, "/api/me", map[string]any{
+		"username":      "kasir_baru",
+		"password_lama": "sikemas123",
+	})
+	if rUpdateName.Code != http.StatusOK {
+		t.Fatalf("PUT /api/me rename expected 200, got %d: %s", rUpdateName.Code, rUpdateName.Body.String())
+	}
+	rUpdateBoth := doJSON(http.MethodPut, "/api/me", map[string]any{
+		"username":      "admin",
 		"password_lama": "sikemas123",
 		"password_baru": "barupass123",
 	})
-	if rGoodPass.Code != http.StatusOK {
-		t.Fatalf("PUT password expected 200, got %d: %s", rGoodPass.Code, rGoodPass.Body.String())
+	if rUpdateBoth.Code != http.StatusOK {
+		t.Fatalf("PUT /api/me update both expected 200, got %d: %s", rUpdateBoth.Code, rUpdateBoth.Body.String())
 	}
-	// Kembalikan ke password default test agar test tetap idempoten
-	rRestorePass := doJSON(http.MethodPut, "/api/password", map[string]any{
+	rRestorePass := doJSON(http.MethodPut, "/api/me", map[string]any{
+		"username":      "admin",
 		"password_lama": "barupass123",
 		"password_baru": "sikemas123",
 	})
 	if rRestorePass.Code != http.StatusOK {
-		t.Fatalf("restore password expected 200, got %d: %s", rRestorePass.Code, rRestorePass.Body.String())
+		t.Fatalf("restore default admin password expected 200, got %d: %s", rRestorePass.Code, rRestorePass.Body.String())
 	}
 }
