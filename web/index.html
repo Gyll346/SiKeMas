@@ -4,13 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SiKeMas: Pencatatan Keluar Masuk Kas</title>
-  <script>
-    (function () {
-      var saved = localStorage.getItem("sikemas_theme");
-      var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-      document.documentElement.dataset.theme = saved === "dark" || saved === "light" ? saved : (prefersDark ? "dark" : "light");
-    })();
-  </script>
+  <script src="/theme.js"></script>
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
@@ -25,7 +19,6 @@
       <div class="topbar-actions">
         <div id="auth-actions" class="topbar-actions" hidden>
           <button id="open-pass-btn" type="button" class="btn btn-outline">Ubah Akun</button>
-          <a id="backup-link" class="btn btn-outline" href="/api/backup">Unduh Backup</a>
           <button id="logout-btn" type="button" class="btn btn-outline">Keluar</button>
         </div>
         <button id="theme-toggle" type="button" class="btn btn-outline" aria-pressed="false">
@@ -269,9 +262,10 @@
             </table>
           </div>
 
-          <div id="pagination-wrap" class="pagination-wrap" hidden>
-            <button id="load-more-btn" type="button" class="btn btn-outline btn-full">Muat Lebih Banyak</button>
-          </div>
+          <nav id="pagination-wrap" class="pagination-wrap" aria-label="Navigasi halaman transaksi" hidden>
+            <p id="pagination-info" class="pagination-info tabular"></p>
+            <div id="pagination-pages" class="pagination-pages"></div>
+          </nav>
         </section>
       </div>
     </div>

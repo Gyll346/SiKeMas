@@ -15,13 +15,16 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -118,7 +121,15 @@ type ledgerFilter struct {
 }
 
 type appServer struct {
-	db *sql.DB
+	db      *sql.DB
+	limiter *rateLimiter
+}
+
+func newAppServer(db *sql.DB) *appServer {
+	return &appServer{
+		db:      db,
+		limiter: newRateLimiter(5, time.Minute),
+	}
 }
 
 func main() {
@@ -143,15 +154,19 @@ func main() {
 		startAutoBackup(ctx, db, backupDir, time.Duration(intervalHours)*time.Hour)
 	}
 
-	srv := &appServer{db: db}
+	srv := newAppServer(db)
+	host := envOrDefault("APP_HOST", "127.0.0.1")
 	port := envOrDefault("APP_PORT", "8080")
 	httpSrv := &http.Server{
-		Addr:              ":" + port,
+		Addr:              host + ":" + port,
 		Handler:           srv.routes(),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
-	log.Printf("SiKeMas berjalan di http://localhost:%s", port)
+	log.Printf("SiKeMas berjalan di http://%s:%s", host, port)
 	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("server berhenti: %v", err)
 	}
@@ -185,14 +200,42 @@ func (s *appServer) routes() http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		fileServer.ServeHTTP(w, r)
 	}))
-	return mux
+	return securityMiddleware(mux)
+}
+
+func securityMiddleware(next http.Handler) http.Handler {
+	const csp = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Content-Security-Policy", csp)
+
+		switch r.Method {
+		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+			if sfs := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")); sfs != "" && sfs != "same-origin" && sfs != "none" {
+				writeJSONError(w, http.StatusForbidden, "Permintaan lintas situs ditolak.")
+				return
+			}
+			if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+				u, err := url.Parse(origin)
+				if err != nil || !strings.EqualFold(u.Host, r.Host) {
+					writeJSONError(w, http.StatusForbidden, "Asal permintaan tidak diizinkan.")
+					return
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *appServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 	if err := s.db.PingContext(ctx); err != nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "Database tidak terjangkau: "+err.Error())
+		log.Printf("healthcheck gagal: %v", err)
+		writeJSONError(w, http.StatusServiceUnavailable, "Database tidak terjangkau.")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -215,7 +258,7 @@ func (s *appServer) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 			FROM sesi s
 			JOIN pengguna p ON p.id = s.pengguna_id
 			WHERE s.token = ? AND s.kedaluwarsa > NOW()
-		`, c.Value).Scan(&user.ID, &user.Username)
+		`, hashToken(c.Value)).Scan(&user.ID, &user.Username)
 		if err != nil {
 			writeJSONError(w, http.StatusUnauthorized, "Sesi tidak valid atau sudah berakhir.")
 			return
@@ -227,6 +270,12 @@ func (s *appServer) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *appServer) handleLogin(w http.ResponseWriter, r *http.Request) {
+	limitKey := "login:" + clientIP(r)
+	if !s.limiter.allow(limitKey) {
+		writeJSONError(w, http.StatusTooManyRequests, "Terlalu banyak percobaan login gagal. Coba lagi dalam 1 menit.")
+		return
+	}
+
 	var in struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
@@ -240,6 +289,11 @@ func (s *appServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "Username dan password wajib diisi.")
 		return
 	}
+	if len(in.Password) > 128 {
+		s.limiter.recordFailure(limitKey)
+		writeJSONError(w, http.StatusUnauthorized, "Username atau password salah.")
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
@@ -248,6 +302,7 @@ func (s *appServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var storedHash string
 	err := s.db.QueryRowContext(ctx, `SELECT id, password_hash FROM pengguna WHERE username = ?`, in.Username).Scan(&userID, &storedHash)
 	if err != nil || !verifyPassword(in.Password, storedHash) {
+		s.limiter.recordFailure(limitKey)
 		writeJSONError(w, http.StatusUnauthorized, "Username atau password salah.")
 		return
 	}
@@ -260,17 +315,19 @@ func (s *appServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM sesi WHERE kedaluwarsa <= NOW()`)
 	expiry := time.Now().Add(7 * 24 * time.Hour)
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO sesi (token, pengguna_id, kedaluwarsa) VALUES (?, ?, ?)`, token, userID, expiry); err != nil {
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO sesi (token, pengguna_id, kedaluwarsa) VALUES (?, ?, ?)`, hashToken(token), userID, expiry); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "Gagal menyimpan sesi login.")
 		return
 	}
 
+	s.limiter.reset(limitKey)
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    token,
 		Path:     "/",
 		Expires:  expiry,
 		HttpOnly: true,
+		Secure:   isHTTPS(r),
 		SameSite: http.SameSiteLaxMode,
 	})
 	writeJSON(w, http.StatusOK, AuthUser{ID: userID, Username: in.Username})
@@ -280,7 +337,7 @@ func (s *appServer) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" {
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
-		_, _ = s.db.ExecContext(ctx, `DELETE FROM sesi WHERE token = ?`, c.Value)
+		_, _ = s.db.ExecContext(ctx, `DELETE FROM sesi WHERE token = ?`, hashToken(c.Value))
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
@@ -288,6 +345,7 @@ func (s *appServer) handleLogout(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		MaxAge:   -1,
 		HttpOnly: true,
+		Secure:   isHTTPS(r),
 		SameSite: http.SameSiteLaxMode,
 	})
 	writeJSON(w, http.StatusOK, map[string]string{"message": "Berhasil keluar."})
@@ -300,6 +358,12 @@ func (s *appServer) handleMe(w http.ResponseWriter, r *http.Request) {
 
 func (s *appServer) handleUpdateMe(w http.ResponseWriter, r *http.Request) {
 	user, _ := r.Context().Value(userContextKey).(AuthUser)
+	limitKey := "me:" + clientIP(r)
+	if !s.limiter.allow(limitKey) {
+		writeJSONError(w, http.StatusTooManyRequests, "Terlalu banyak percobaan password salah. Coba lagi dalam 1 menit.")
+		return
+	}
+
 	var in struct {
 		Username     string `json:"username"`
 		PasswordLama string `json:"password_lama"`
@@ -321,6 +385,11 @@ func (s *appServer) handleUpdateMe(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "Password saat ini wajib diisi untuk menyimpan perubahan.")
 		return
 	}
+	if len(in.PasswordLama) > 128 {
+		s.limiter.recordFailure(limitKey)
+		writeJSONError(w, http.StatusUnauthorized, "Password saat ini salah.")
+		return
+	}
 	if in.PasswordBaru != "" && (len(in.PasswordBaru) < 6 || len(in.PasswordBaru) > 128) {
 		writeJSONError(w, http.StatusBadRequest, "Password baru minimal 6 karakter.")
 		return
@@ -335,6 +404,7 @@ func (s *appServer) handleUpdateMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !verifyPassword(in.PasswordLama, storedHash) {
+		s.limiter.recordFailure(limitKey)
 		writeJSONError(w, http.StatusUnauthorized, "Password saat ini salah.")
 		return
 	}
@@ -358,9 +428,10 @@ func (s *appServer) handleUpdateMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.limiter.reset(limitKey)
 	if in.PasswordBaru != "" {
 		if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" {
-			_, _ = s.db.ExecContext(ctx, `DELETE FROM sesi WHERE pengguna_id = ? AND token <> ?`, user.ID, c.Value)
+			_, _ = s.db.ExecContext(ctx, `DELETE FROM sesi WHERE pengguna_id = ? AND token <> ?`, user.ID, hashToken(c.Value))
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -1240,6 +1311,91 @@ func randomHex(numBytes int) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(b), nil
+}
+
+func hashToken(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
+}
+
+func isHTTPS(r *http.Request) bool {
+	if envOrDefault("COOKIE_SECURE", "") == "true" {
+		return true
+	}
+	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil || host == "" {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+type rateLimiter struct {
+	mu     sync.Mutex
+	max    int
+	window time.Duration
+	hits   map[string][]time.Time
+}
+
+func newRateLimiter(max int, window time.Duration) *rateLimiter {
+	return &rateLimiter{
+		max:    max,
+		window: window,
+		hits:   make(map[string][]time.Time),
+	}
+}
+
+func (l *rateLimiter) pruneLocked(key string, cutoff time.Time) []time.Time {
+	prev := l.hits[key]
+	kept := prev[:0]
+	for _, ts := range prev {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) == 0 {
+		delete(l.hits, key)
+		return nil
+	}
+	l.hits[key] = kept
+	return kept
+}
+
+func (l *rateLimiter) allow(key string) bool {
+	if l == nil {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.pruneLocked(key, time.Now().Add(-l.window))) < l.max
+}
+
+func (l *rateLimiter) recordFailure(key string) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	cutoff := now.Add(-l.window)
+	if len(l.hits) > 512 {
+		for k := range l.hits {
+			l.pruneLocked(k, cutoff)
+		}
+	}
+	l.hits[key] = append(l.pruneLocked(key, cutoff), now)
+}
+
+func (l *rateLimiter) reset(key string) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.hits, key)
 }
 
 func dumpDatabaseSQL(ctx context.Context, db *sql.DB) (string, error) {

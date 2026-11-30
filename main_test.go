@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestValidationPasswordAndCSV(t *testing.T) {
@@ -40,6 +41,46 @@ func TestValidationPasswordAndCSV(t *testing.T) {
 	}
 }
 
+func TestSecurityHeadersCSRFRateLimiterAndTokenHash(t *testing.T) {
+	if hashToken("abc") == "abc" || len(hashToken("abc")) != 64 {
+		t.Fatal("hashToken harus menghasilkan SHA-256 hex 64 karakter")
+	}
+
+	lim := newRateLimiter(2, time.Minute)
+	if !lim.allow("ip1") {
+		t.Fatal("percobaan awal seharusnya diizinkan")
+	}
+	lim.recordFailure("ip1")
+	lim.recordFailure("ip1")
+	if lim.allow("ip1") {
+		t.Fatal("percobaan melebihi batas seharusnya diblokir")
+	}
+	lim.reset("ip1")
+	if !lim.allow("ip1") {
+		t.Fatal("reset limiter gagal")
+	}
+
+	h := newAppServer(nil).routes()
+
+	reqGet := httptest.NewRequest(http.MethodGet, "/login", nil)
+	recGet := httptest.NewRecorder()
+	h.ServeHTTP(recGet, reqGet)
+	if recGet.Header().Get("X-Frame-Options") != "DENY" ||
+		recGet.Header().Get("X-Content-Type-Options") != "nosniff" ||
+		!strings.Contains(recGet.Header().Get("Content-Security-Policy"), "script-src 'self'") {
+		t.Fatalf("security headers belum lengkap: %+v", recGet.Header())
+	}
+
+	reqCSRF := httptest.NewRequest(http.MethodPost, "/api/login", bytes.NewBufferString(`{"username":"admin","password":"x"}`))
+	reqCSRF.Host = "127.0.0.1:8080"
+	reqCSRF.Header.Set("Origin", "https://evil.example")
+	recCSRF := httptest.NewRecorder()
+	h.ServeHTTP(recCSRF, reqCSRF)
+	if recCSRF.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin POST harus ditolak 403, dapat %d", recCSRF.Code)
+	}
+}
+
 func TestEndToEndWithIsolatedMariaDB(t *testing.T) {
 	loadEnvFile(".env")
 	testDB := strings.TrimSpace(os.Getenv("SIKEMAS_TEST_DB"))
@@ -68,7 +109,7 @@ func TestEndToEndWithIsolatedMariaDB(t *testing.T) {
 	clean()
 	defer clean()
 
-	srv := &appServer{db: db}
+	srv := newAppServer(db)
 	h := srv.routes()
 
 	// 1. Belum login harus ditolak (401)
@@ -90,6 +131,10 @@ func TestEndToEndWithIsolatedMariaDB(t *testing.T) {
 	cookies := recLogin.Result().Cookies()
 	if len(cookies) == 0 {
 		t.Fatal("expected session cookie after login")
+	}
+	var storedTokenCount int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sesi WHERE token = ?`, cookies[0].Value).Scan(&storedTokenCount); err != nil || storedTokenCount != 0 {
+		t.Fatalf("token sesi mentah tidak boleh tersimpan di DB (count=%d err=%v)", storedTokenCount, err)
 	}
 
 	doJSON := func(method, path string, body any) *httptest.ResponseRecorder {
@@ -250,5 +295,17 @@ func TestEndToEndWithIsolatedMariaDB(t *testing.T) {
 	})
 	if rRestorePass.Code != http.StatusOK {
 		t.Fatalf("restore default admin password expected 200, got %d: %s", rRestorePass.Code, rRestorePass.Body.String())
+	}
+
+	// 12. Rate limit login setelah 5 kegagalan beruntun (429)
+	for i := 0; i < 5; i++ {
+		rFail := doJSON(http.MethodPost, "/api/login", map[string]any{"username": "admin", "password": "salah"})
+		if rFail.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401 on attempt %d, got %d", i+1, rFail.Code)
+		}
+	}
+	rBlocked := doJSON(http.MethodPost, "/api/login", map[string]any{"username": "admin", "password": "salah"})
+	if rBlocked.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 after 5 failed logins, got %d", rBlocked.Code)
 	}
 }

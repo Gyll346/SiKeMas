@@ -8,8 +8,8 @@ Aplikasi CRUD pencatatan keluar masuk uang kas berbasis **Go** (dijalankan di se
 - **Multi-Akun Kas & Transfer:** pisahkan saldo antara **Kas Tunai**, **Rekening Bank**, atau akun kas tambahan lain, serta transfer saldo antar akun secara atomik.
 - **Pencatatan Kas:** input **Modal Awal**, **Tambah Saldo** (dengan sumber asal uang), dan **Keluarkan Uang** (dengan alasan penggunaan dan proteksi agar saldo akun tidak negatif).
 - **Filter Rentang Tanggal, Pencarian & Rekap Periode:** filter berdasarkan akun, jenis, kata kunci, dan rentang tanggal (`dari` hingga `sampai`) beserta rekap masuk/keluar/neto periode.
-- **Pagination & Ekspor CSV:** tabel riwayat dimuat bertahap (`LIMIT/OFFSET`) dengan tombol muat lebih banyak dan ekspor hasil filter ke file `.csv`.
-- **Backup Otomatis & Manual:** server Go membuat snapshot SQL harian ke folder `backups/` secara berkala, tersedia tombol **Unduh Backup** di aplikasi, serta skrip `scripts/backup.ps1` berbasis `mariadb-dump`.
+- **Pagination & Ekspor CSV:** tabel riwayat memakai pagination bernomor halaman (`10` baris per halaman via `LIMIT/OFFSET`) serta ekspor hasil filter ke file `.csv`.
+- **Backup Otomatis & Manual:** server Go membuat snapshot SQL harian ke folder `backups/` secara berkala, serta tersedia skrip `scripts/backup.ps1` berbasis `mariadb-dump` (endpoint `GET /api/backup` tetap tersedia untuk developer).
 
 ## Menjalankan Aplikasi
 
@@ -25,9 +25,10 @@ docker compose up -d
 go run .
 ```
 
-3. Akses aplikasi di `http://localhost:8080` dan masuk dengan akun default:
+3. Akses aplikasi lokal di `http://127.0.0.1:8080` (atau `http://localhost:8080`) dan masuk dengan akun default:
    - Username: `admin`
-   - Password: `sikemas123`
+   - Password: `sikemas123` (segera ubah lewat menu **Ubah Akun** setelah login)
+   - Untuk phpMyAdmin (`http://127.0.0.1:8081`), login dengan user DB `sikemas` / `sikemas123` (atau atur kredensial khusus lewat file `.env`).
 
 4. (Opsional) Menjalankan backup `mariadb-dump` manual atau lewat Task Scheduler:
 

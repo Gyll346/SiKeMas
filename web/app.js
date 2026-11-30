@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const PAGE_SIZE = 25;
+  const PAGE_SIZE = 10;
 
   const MODE_META = {
     modal_awal: {
@@ -53,7 +53,7 @@
     query: "",
     items: [],
     totalCocok: 0,
-    hasMore: false,
+    page: 1,
     editReturnFocus: null,
     deleteTarget: null,
     deleteReturnFocus: null,
@@ -122,7 +122,8 @@
     tableWrap: document.getElementById("ledger-table-wrap"),
     tbody: document.getElementById("ledger-tbody"),
     paginationWrap: document.getElementById("pagination-wrap"),
-    loadMoreBtn: document.getElementById("load-more-btn"),
+    paginationInfo: document.getElementById("pagination-info"),
+    paginationPages: document.getElementById("pagination-pages"),
     editDialog: document.getElementById("edit-dialog"),
     editForm: document.getElementById("edit-form"),
     editId: document.getElementById("edit-id"),
@@ -453,9 +454,78 @@
     );
   }
 
+  function buildPageList(current, total) {
+    if (total <= 7) {
+      return Array.from({ length: total }, function (_, i) { return i + 1; });
+    }
+    const pages = [1];
+    const start = Math.max(2, current - 1);
+    const end = Math.min(total - 1, current + 1);
+    if (start > 2) pages.push("...");
+    for (let p = start; p <= end; p++) pages.push(p);
+    if (end < total - 1) pages.push("...");
+    pages.push(total);
+    return pages;
+  }
+
+  function renderPagination() {
+    const totalPages = Math.max(1, Math.ceil(state.totalCocok / PAGE_SIZE));
+    el.paginationWrap.hidden = totalPages <= 1;
+    el.paginationPages.replaceChildren();
+    if (totalPages <= 1) return;
+
+    el.paginationInfo.textContent = "Halaman " + state.page + " dari " + totalPages;
+    const frag = document.createDocumentFragment();
+
+    function makeBtn(label, targetPage, opts) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn page-btn " + (opts.active ? "btn-primary" : "btn-outline");
+      btn.textContent = label;
+      if (opts.ariaLabel) btn.setAttribute("aria-label", opts.ariaLabel);
+      if (opts.active) btn.setAttribute("aria-current", "page");
+      if (opts.disabled) btn.disabled = true;
+      else btn.addEventListener("click", function () { loadLedger(targetPage); });
+      return btn;
+    }
+
+    frag.appendChild(makeBtn("Sebelumnya", state.page - 1, {
+      disabled: state.page <= 1,
+      ariaLabel: "Halaman sebelumnya",
+    }));
+
+    buildPageList(state.page, totalPages).forEach(function (entry) {
+      if (entry === "...") {
+        const span = document.createElement("span");
+        span.className = "page-ellipsis";
+        span.setAttribute("aria-hidden", "true");
+        span.textContent = "...";
+        frag.appendChild(span);
+      } else {
+        frag.appendChild(makeBtn(String(entry), entry, {
+          active: entry === state.page,
+          ariaLabel: "Halaman " + entry,
+        }));
+      }
+    });
+
+    frag.appendChild(makeBtn("Berikutnya", state.page + 1, {
+      disabled: state.page >= totalPages,
+      ariaLabel: "Halaman berikutnya",
+    }));
+
+    el.paginationPages.appendChild(frag);
+  }
+
   function renderRows(items, totalAll) {
     el.tbody.replaceChildren();
-    el.ledgerCountInfo.textContent = "Menampilkan " + items.length + " dari " + state.totalCocok + " transaksi cocok";
+    if (state.totalCocok === 0) {
+      el.ledgerCountInfo.textContent = "0 transaksi cocok";
+    } else {
+      const start = (state.page - 1) * PAGE_SIZE + 1;
+      const end = start + items.length - 1;
+      el.ledgerCountInfo.textContent = "Menampilkan " + start + " sampai " + end + " dari " + state.totalCocok + " transaksi cocok";
+    }
 
     if (items.length === 0) {
       if (hasActiveFilter() && totalAll > 0) {
@@ -542,11 +612,7 @@
 
     el.tbody.appendChild(fragment);
     setLedgerViewState("table");
-    el.paginationWrap.hidden = !state.hasMore;
-    if (state.hasMore) {
-      const sisa = Math.max(0, state.totalCocok - state.items.length);
-      el.loadMoreBtn.textContent = "Muat Lebih Banyak (" + sisa + " tersisa)";
-    }
+    renderPagination();
   }
 
   async function apiRequest(url, options) {
@@ -565,20 +631,23 @@
     return data;
   }
 
-  async function loadLedger(append) {
-    const isAppend = Boolean(append);
-    if (!isAppend) {
-      setLedgerViewState("loading");
+  async function loadLedger(targetPage) {
+    if (typeof targetPage === "number" && targetPage >= 1) {
+      state.page = targetPage;
     }
+    setLedgerViewState("loading");
     el.refreshBtn.disabled = true;
-    el.loadMoreBtn.disabled = true;
     updateExportLink();
 
     try {
-      const offset = isAppend ? state.items.length : 0;
+      const offset = (state.page - 1) * PAGE_SIZE;
       const data = await apiRequest("/api/transaksi?" + buildFilterQuery(offset));
-      state.items = isAppend ? state.items.concat(data.items || []) : (data.items || []);
-      state.hasMore = Boolean(data.has_more);
+      const items = data.items || [];
+      const totalCocok = data.rekap_periode ? (data.rekap_periode.total_cocok || 0) : items.length;
+      if (items.length === 0 && totalCocok > 0 && state.page > 1) {
+        return loadLedger(Math.ceil(totalCocok / PAGE_SIZE));
+      }
+      state.items = items;
       renderSummary(data.ringkasan, data.rekap_periode);
       renderRows(state.items, data.ringkasan ? data.ringkasan.jumlah_transaksi : state.items.length);
     } catch (err) {
@@ -587,7 +656,6 @@
       setLedgerViewState("error");
     } finally {
       el.refreshBtn.disabled = false;
-      el.loadMoreBtn.disabled = false;
     }
   }
 
@@ -606,7 +674,7 @@
       b.classList.toggle("is-active", active);
       b.setAttribute("aria-pressed", String(active));
     });
-    loadLedger(false);
+    loadLedger(1);
   }
 
   function openEditDialog(item, triggerEl) {
@@ -658,7 +726,7 @@
       }
       const user = await res.json();
       setAuthScreen(user);
-      await loadLedger(false);
+      await loadLedger(1);
     } catch (err) {
       setAuthScreen(null);
       showFeedback(el.loginFeedback, "Server belum terjangkau: " + err.message, true);
@@ -694,7 +762,7 @@
           throw new Error(data.error || "Gagal masuk.");
         }
         setAuthScreen(data);
-        await loadLedger(false);
+        await loadLedger(1);
       } catch (err) {
         showFeedback(el.loginFeedback, err.message, true);
       } finally {
@@ -772,7 +840,7 @@
         el.txKeterangan.value = "";
         el.txTanggal.value = todayISO();
         showFeedback(el.formFeedback, res.message || "Transaksi berhasil dicatat.", false);
-        await loadLedger(false);
+        await loadLedger(1);
       } catch (err) {
         showFeedback(el.formFeedback, err.message, true);
       } finally {
@@ -788,21 +856,21 @@
           b.classList.toggle("is-active", active);
           b.setAttribute("aria-pressed", String(active));
         });
-        loadLedger(false);
+        loadLedger(1);
       });
     });
 
     el.filterAkun.addEventListener("change", function () {
       state.filterAkun = el.filterAkun.value;
-      loadLedger(false);
+      loadLedger(1);
     });
     el.filterDari.addEventListener("change", function () {
       state.filterDari = el.filterDari.value;
-      loadLedger(false);
+      loadLedger(1);
     });
     el.filterSampai.addEventListener("change", function () {
       state.filterSampai = el.filterSampai.value;
-      loadLedger(false);
+      loadLedger(1);
     });
 
     let searchTimer = null;
@@ -810,14 +878,13 @@
       state.query = el.searchInput.value;
       window.clearTimeout(searchTimer);
       searchTimer = window.setTimeout(function () {
-        loadLedger(false);
+        loadLedger(1);
       }, 180);
     });
 
     el.resetFilterBtn.addEventListener("click", resetAllFilters);
-    el.refreshBtn.addEventListener("click", function () { loadLedger(false); });
-    el.retryBtn.addEventListener("click", function () { loadLedger(false); });
-    el.loadMoreBtn.addEventListener("click", function () { loadLedger(true); });
+    el.refreshBtn.addEventListener("click", function () { loadLedger(state.page); });
+    el.retryBtn.addEventListener("click", function () { loadLedger(state.page); });
 
     el.emptyActionBtn.addEventListener("click", function () {
       if (el.emptyActionBtn.dataset.action === "reset") {
@@ -890,7 +957,7 @@
         });
         el.editDialog.close();
         showFeedback(el.formFeedback, res.message || "Transaksi berhasil diperbarui.", false);
-        await loadLedger(false);
+        await loadLedger(state.page);
       } catch (err) {
         showFeedback(el.editFeedback, err.message, true);
       } finally {
@@ -914,7 +981,7 @@
         }
         el.deleteDialog.close();
         showFeedback(el.formFeedback, res.message || "Data berhasil dihapus.", false);
-        await loadLedger(false);
+        await loadLedger(state.page);
       } catch (err) {
         showFeedback(el.deleteFeedback, err.message, true);
       } finally {
@@ -948,7 +1015,7 @@
         });
         el.akunDialog.close();
         showFeedback(el.formFeedback, res.message || "Akun kas ditambahkan.", false);
-        await loadLedger(false);
+        await loadLedger(state.page);
       } catch (err) {
         showFeedback(el.akunFeedback, err.message, true);
       } finally {
