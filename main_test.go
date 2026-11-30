@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -32,6 +34,15 @@ func TestValidationAndBalanceMath(t *testing.T) {
 
 func TestEndToEndCRUDWithMariaDB(t *testing.T) {
 	loadEnvFile(".env")
+	testDB := strings.TrimSpace(os.Getenv("SIKEMAS_TEST_DB"))
+	if testDB == "" {
+		t.Skip("lewati test DB destruktif; set SIKEMAS_TEST_DB=sikemas_test agar database utama tidak terhapus")
+	}
+	if testDB == envOrDefault("DB_NAME", "sikemas") {
+		t.Fatalf("SIKEMAS_TEST_DB tidak boleh sama dengan database utama (%s)", testDB)
+	}
+	t.Setenv("DB_NAME", testDB)
+
 	db, err := openDB()
 	if err != nil {
 		t.Fatalf("MariaDB harus aktif untuk test CRUD: %v", err)

@@ -43,7 +43,6 @@
   };
 
   const el = {
-    pmaLink: document.getElementById("pma-link"),
     themeToggle: document.getElementById("theme-toggle"),
     saldoSaatIni: document.getElementById("saldo-saat-ini"),
     jumlahInfo: document.getElementById("jumlah-transaksi-info"),
@@ -410,10 +409,6 @@
   }
 
   function initEvents() {
-    if (window.location.hostname) {
-      el.pmaLink.href = window.location.protocol + "//" + window.location.hostname + ":8081";
-    }
-
     el.themeToggle.addEventListener("click", function () {
       const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
       document.documentElement.dataset.theme = next;

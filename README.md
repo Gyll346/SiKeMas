@@ -31,8 +31,14 @@ go run .
 
 ## Menjalankan Pengujian
 
-Pastikan container `sikemas-mariadb` aktif lalu jalankan:
+Pengujian unit berjalan aman tanpa menyentuh database utama:
 
 ```bash
 go test -v ./...
+```
+
+Untuk menjalankan pengujian integrasi penuh terhadap MariaDB pada database terpisah (`sikemas_test`), pastikan container `sikemas-mariadb` aktif lalu jalankan:
+
+```powershell
+$env:SIKEMAS_TEST_DB="sikemas_test"; go test -v ./...
 ```
