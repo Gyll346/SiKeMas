@@ -57,6 +57,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 /* Pointer cursor set once in base layer for all enabled interactive controls (R-39) */
 a[href],
 button,
@@ -92,18 +96,6 @@ body {
   color: var(--text);
   font-family: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   line-height: 1.5;
-}
-
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
 }
 
 .skip-link {
@@ -176,7 +168,7 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 /* Main workspace */
@@ -186,6 +178,21 @@ body {
   display: flex;
   flex-direction: column;
   gap: clamp(16px, 2.2vw, 24px);
+}
+
+.app-view {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(16px, 2.2vw, 24px);
+}
+
+.login-panel {
+  width: min(440px, 100%);
+  margin: 24px auto;
+}
+
+.login-panel .tx-form {
+  margin-top: 16px;
 }
 
 /* Focal balance strip */
@@ -228,6 +235,45 @@ body {
   font-size: 0.9375rem;
 }
 
+.akun-strip-wrap {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.akun-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.akun-item {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 12px;
+  min-height: 44px;
+  border-radius: var(--radius-md);
+  background-color: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  font-size: 0.875rem;
+}
+
+.akun-item strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.akun-del-btn {
+  padding: 6px 10px;
+  font-size: 0.8125rem;
+}
+
 .balance-breakdown {
   margin: 0;
   display: grid;
@@ -268,7 +314,7 @@ body {
   color: var(--out-fg);
 }
 
-/* Operational grid (3 layout states across mobile / tablet / desktop) */
+/* Operational grid */
 .workspace-grid {
   display: grid;
   grid-template-columns: 1fr;
@@ -301,19 +347,19 @@ body {
 .mode-tabs {
   margin-top: 14px;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 8px;
 }
 
 .mode-tab {
   min-height: 44px;
-  padding: 10px 12px;
+  padding: 10px 10px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-strong);
   background-color: var(--surface-2);
   color: var(--text);
   font-family: inherit;
-  font-size: 0.9375rem;
+  font-size: 0.875rem;
   font-weight: 700;
   text-align: center;
   transition: background-color 0.12s ease, border-color 0.12s ease;
@@ -323,7 +369,8 @@ body {
   border-color: var(--text);
 }
 
-.mode-tab[aria-selected="true"][data-jenis="modal_awal"] {
+.mode-tab[aria-selected="true"][data-jenis="modal_awal"],
+.mode-tab[aria-selected="true"][data-jenis="transfer"] {
   background-color: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);
@@ -372,15 +419,14 @@ body {
 }
 
 .field label {
-  font-size: 0.9375rem;
+  font-size: 0.875rem;
   font-weight: 600;
   color: var(--text);
 }
 
 .field input,
 .field select,
-.field textarea,
-.search-field input {
+.field textarea {
   width: 100%;
   min-height: 44px;
   padding: 10px 12px;
@@ -514,11 +560,17 @@ body {
   gap: 12px;
 }
 
+.ledger-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .ledger-controls {
   margin-top: 14px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .filter-group {
@@ -549,9 +601,40 @@ body {
   color: var(--on-accent);
 }
 
-.search-field {
-  min-width: 0;
-  flex: 1;
+.filter-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+  align-items: end;
+}
+
+.period-recap {
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+}
+
+.recap-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.recap-item dt {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.recap-item dd {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 700;
 }
 
 /* UI states (Loading, Empty, Error) */
@@ -568,10 +651,6 @@ body {
   color: var(--text);
 }
 
-.state-box[hidden] {
-  display: none;
-}
-
 .state-box p {
   margin: 0;
   font-weight: 600;
@@ -584,13 +663,13 @@ body {
   color: var(--out-fg);
 }
 
-/* Ledger table (mobile-first stacked cards -> table >= 720px) */
+/* Ledger table (mobile-first stacked cards -> table >= 760px) */
 .table-wrap {
   margin-top: 16px;
 }
 
-.table-wrap[hidden] {
-  display: none;
+.pagination-wrap {
+  margin-top: 14px;
 }
 
 .ledger-table {
@@ -647,6 +726,24 @@ body {
   gap: 8px;
   padding-top: 6px;
   border-top: 1px solid var(--border-subtle);
+}
+
+.badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.akun-tag {
+  display: inline-block;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  background-color: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
 }
 
 .row-actions {
@@ -759,7 +856,7 @@ body {
 /* Tablet & medium screens (>= 680px) */
 @media (min-width: 680px) {
   .balance-strip {
-    grid-template-columns: 1.15fr 1fr;
+    grid-template-columns: 1.25fr 1fr;
     align-items: center;
   }
 
@@ -774,20 +871,25 @@ body {
     grid-template-columns: 1fr 1fr;
   }
 
-  .ledger-controls {
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
+  .filter-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .search-field {
-    min-width: 240px;
+  .filter-reset-btn {
+    grid-column: span 2;
   }
 }
 
 /* Desktop table transition (>= 760px) */
 @media (min-width: 760px) {
+  .filter-grid {
+    grid-template-columns: 1fr 1fr 1fr 1.4fr auto;
+  }
+
+  .filter-reset-btn {
+    grid-column: auto;
+  }
+
   .ledger-table thead {
     display: table-header-group;
   }
@@ -829,7 +931,7 @@ body {
     display: table-cell;
   }
 
-  .ledger-table td.cell-detail .kind-badge {
+  .ledger-table td.cell-detail .badge-row {
     margin-bottom: 4px;
   }
 

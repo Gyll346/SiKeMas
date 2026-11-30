@@ -23,6 +23,11 @@
         <p class="brand-desc">Catatan keluar masuk kas dan modal</p>
       </div>
       <div class="topbar-actions">
+        <div id="auth-actions" class="topbar-actions" hidden>
+          <button id="open-pass-btn" type="button" class="btn btn-outline">Ganti Password</button>
+          <a id="backup-link" class="btn btn-outline" href="/api/backup">Unduh Backup</a>
+          <button id="logout-btn" type="button" class="btn btn-outline">Keluar</button>
+        </div>
         <button id="theme-toggle" type="button" class="btn btn-outline" aria-pressed="false">
           Mode Gelap
         </button>
@@ -31,178 +36,244 @@
   </header>
 
   <main id="main-content" class="container page-main" tabindex="-1">
-    <section class="balance-strip" aria-labelledby="balance-heading">
-      <div class="balance-focal">
-        <h1 id="balance-heading" class="balance-label">Saldo Kas Saat Ini</h1>
-        <p id="saldo-saat-ini" class="balance-amount tabular">Rp 0</p>
-        <p id="jumlah-transaksi-info" class="balance-meta">Memuat ringkasan kas...</p>
-      </div>
+    <div id="auth-loading" class="state-box" role="status" aria-live="polite">
+      Memeriksa sesi pengguna...
+    </div>
 
-      <dl class="balance-breakdown">
-        <div class="breakdown-item">
-          <dt>Total Modal Awal</dt>
-          <dd id="total-modal-awal" class="tabular value-in">Rp 0</dd>
+    <section id="login-view" class="panel login-panel" aria-labelledby="login-heading" hidden>
+      <h1 id="login-heading" class="panel-title">Masuk ke SiKeMas</h1>
+      <p class="panel-subtitle">Masukkan username dan password akun kas Anda.</p>
+
+      <form id="login-form" class="tx-form" novalidate>
+        <div id="login-feedback" class="feedback" role="alert" hidden></div>
+
+        <div class="field">
+          <label for="login-username">Username</label>
+          <input id="login-username" name="username" type="text" autocomplete="username" required>
         </div>
-        <div class="breakdown-item">
-          <dt>Total Tambah Saldo</dt>
-          <dd id="total-masuk" class="tabular value-in">+ Rp 0</dd>
+
+        <div class="field">
+          <label for="login-password">Password</label>
+          <input id="login-password" name="password" type="password" autocomplete="current-password" required>
         </div>
-        <div class="breakdown-item">
-          <dt>Total Uang Keluar</dt>
-          <dd id="total-keluar" class="tabular value-out">- Rp 0</dd>
-        </div>
-      </dl>
+
+        <button id="login-submit" type="submit" class="btn btn-primary btn-full">Masuk</button>
+      </form>
     </section>
 
-    <div class="workspace-grid">
-      <section class="panel form-panel" aria-labelledby="form-heading">
-        <h2 id="form-heading" class="panel-title">Catat Transaksi Kas</h2>
+    <div id="app-view" class="app-view" hidden>
+      <section class="balance-strip" aria-labelledby="balance-heading">
+        <div class="balance-focal">
+          <h1 id="balance-heading" class="balance-label">Total Saldo Kas</h1>
+          <p id="saldo-saat-ini" class="balance-amount tabular">Rp 0</p>
+          <p id="jumlah-transaksi-info" class="balance-meta">Memuat ringkasan kas...</p>
 
-        <div class="mode-tabs" role="tablist" aria-label="Pilih jenis transaksi kas">
-          <button
-            type="button"
-            role="tab"
-            id="tab-modal_awal"
-            class="mode-tab"
-            data-jenis="modal_awal"
-            aria-selected="true"
-            tabindex="0"
-          >Modal Awal</button>
-          <button
-            type="button"
-            role="tab"
-            id="tab-masuk"
-            class="mode-tab"
-            data-jenis="masuk"
-            aria-selected="false"
-            tabindex="-1"
-          >Tambah Saldo</button>
-          <button
-            type="button"
-            role="tab"
-            id="tab-keluar"
-            class="mode-tab"
-            data-jenis="keluar"
-            aria-selected="false"
-            tabindex="-1"
-          >Keluarkan Uang</button>
+          <div class="akun-strip-wrap">
+            <ul id="akun-list" class="akun-list" aria-label="Saldo per akun kas"></ul>
+            <button id="open-akun-btn" type="button" class="btn btn-outline btn-compact">+ Akun Kas</button>
+          </div>
         </div>
 
-        <form id="tx-form" class="tx-form" novalidate>
-          <p id="mode-helper" class="mode-helper">
-            Catat dana awal yang tersedia di kas sebelum transaksi berjalan.
-          </p>
+        <dl class="balance-breakdown">
+          <div class="breakdown-item">
+            <dt>Total Modal Awal</dt>
+            <dd id="total-modal-awal" class="tabular value-in">Rp 0</dd>
+          </div>
+          <div class="breakdown-item">
+            <dt>Total Tambah Saldo</dt>
+            <dd id="total-masuk" class="tabular value-in">+ Rp 0</dd>
+          </div>
+          <div class="breakdown-item">
+            <dt>Total Uang Keluar</dt>
+            <dd id="total-keluar" class="tabular value-out">- Rp 0</dd>
+          </div>
+        </dl>
+      </section>
 
-          <div id="form-feedback" class="feedback" role="status" aria-live="polite" hidden></div>
+      <div class="workspace-grid">
+        <section class="panel form-panel" aria-labelledby="form-heading">
+          <h2 id="form-heading" class="panel-title">Catat Transaksi Kas</h2>
 
-          <div class="form-row-pair">
-            <div class="field">
-              <label for="tx-nominal">Nominal (Rp)</label>
-              <input
-                id="tx-nominal"
-                name="nominal"
-                type="number"
-                inputmode="numeric"
-                min="1"
-                step="1"
-                placeholder="Contoh: 500000"
-                required
-                aria-describedby="tx-nominal-err"
-              >
-              <p id="tx-nominal-err" class="field-error" role="alert" hidden></p>
+          <div class="mode-tabs" role="tablist" aria-label="Pilih jenis transaksi kas">
+            <button type="button" role="tab" id="tab-modal_awal" class="mode-tab" data-jenis="modal_awal" aria-selected="true" tabindex="0">Modal Awal</button>
+            <button type="button" role="tab" id="tab-masuk" class="mode-tab" data-jenis="masuk" aria-selected="false" tabindex="-1">Tambah Saldo</button>
+            <button type="button" role="tab" id="tab-keluar" class="mode-tab" data-jenis="keluar" aria-selected="false" tabindex="-1">Keluarkan Uang</button>
+            <button type="button" role="tab" id="tab-transfer" class="mode-tab" data-jenis="transfer" aria-selected="false" tabindex="-1">Transfer Kas</button>
+          </div>
+
+          <form id="tx-form" class="tx-form" novalidate>
+            <p id="mode-helper" class="mode-helper">
+              Catat dana awal yang tersedia di kas sebelum transaksi berjalan.
+            </p>
+
+            <div id="form-feedback" class="feedback" role="status" aria-live="polite" hidden></div>
+
+            <div id="single-akun-wrap" class="field">
+              <label for="tx-akun">Akun Kas</label>
+              <select id="tx-akun" name="akun_id" required></select>
+            </div>
+
+            <div id="transfer-akun-wrap" class="form-row-pair" hidden>
+              <div class="field">
+                <label for="tx-dari-akun">Dari Akun</label>
+                <select id="tx-dari-akun" name="dari_akun_id"></select>
+              </div>
+              <div class="field">
+                <label for="tx-ke-akun">Ke Akun</label>
+                <select id="tx-ke-akun" name="ke_akun_id"></select>
+              </div>
+            </div>
+
+            <div class="form-row-pair">
+              <div class="field">
+                <label for="tx-nominal">Nominal (Rp)</label>
+                <input
+                  id="tx-nominal"
+                  name="nominal"
+                  type="number"
+                  inputmode="numeric"
+                  min="1"
+                  step="1"
+                  placeholder="Contoh: 500000"
+                  required
+                  aria-describedby="tx-nominal-err"
+                >
+                <p id="tx-nominal-err" class="field-error" role="alert" hidden></p>
+              </div>
+
+              <div class="field">
+                <label for="tx-tanggal">Tanggal</label>
+                <input
+                  id="tx-tanggal"
+                  name="tanggal"
+                  type="date"
+                  required
+                  aria-describedby="tx-tanggal-err"
+                >
+                <p id="tx-tanggal-err" class="field-error" role="alert" hidden></p>
+              </div>
             </div>
 
             <div class="field">
-              <label for="tx-tanggal">Tanggal</label>
-              <input
-                id="tx-tanggal"
-                name="tanggal"
-                type="date"
+              <label id="tx-keterangan-label" for="tx-keterangan">Keterangan Modal Awal</label>
+              <textarea
+                id="tx-keterangan"
+                name="keterangan"
+                rows="3"
+                maxlength="255"
+                placeholder="Contoh: Modal kas awal toko hari ini"
                 required
-                aria-describedby="tx-tanggal-err"
-              >
-              <p id="tx-tanggal-err" class="field-error" role="alert" hidden></p>
+                aria-describedby="tx-keterangan-err"
+              ></textarea>
+              <p id="tx-keterangan-err" class="field-error" role="alert" hidden></p>
+            </div>
+
+            <button id="tx-submit" type="submit" class="btn btn-primary btn-full">
+              Simpan Modal Awal
+            </button>
+          </form>
+        </section>
+
+        <section class="panel ledger-panel" aria-labelledby="ledger-heading">
+          <div class="ledger-header">
+            <div>
+              <h2 id="ledger-heading" class="panel-title">Riwayat Mutasi Kas</h2>
+              <p id="ledger-count-info" class="panel-subtitle">Menampilkan catatan keluar masuk uang</p>
+            </div>
+            <div class="ledger-header-actions">
+              <a id="export-csv-link" class="btn btn-outline" href="/api/transaksi/export">Ekspor CSV</a>
+              <button id="refresh-btn" type="button" class="btn btn-outline">Muat Ulang</button>
             </div>
           </div>
 
-          <div class="field">
-            <label id="tx-keterangan-label" for="tx-keterangan">Keterangan Modal Awal</label>
-            <textarea
-              id="tx-keterangan"
-              name="keterangan"
-              rows="3"
-              maxlength="255"
-              placeholder="Contoh: Modal kas awal toko hari ini"
-              required
-              aria-describedby="tx-keterangan-err"
-            ></textarea>
-            <p id="tx-keterangan-err" class="field-error" role="alert" hidden></p>
+          <div class="ledger-controls">
+            <div class="filter-group" role="group" aria-label="Filter jenis transaksi">
+              <button type="button" class="filter-btn is-active" data-filter="semua" aria-pressed="true">Semua</button>
+              <button type="button" class="filter-btn" data-filter="modal_awal" aria-pressed="false">Modal Awal</button>
+              <button type="button" class="filter-btn" data-filter="masuk" aria-pressed="false">Uang Masuk</button>
+              <button type="button" class="filter-btn" data-filter="keluar" aria-pressed="false">Uang Keluar</button>
+            </div>
+
+            <div class="filter-grid">
+              <div class="field">
+                <label for="filter-akun">Akun Kas</label>
+                <select id="filter-akun">
+                  <option value="semua">Semua Akun</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="filter-dari">Dari Tanggal</label>
+                <input id="filter-dari" type="date">
+              </div>
+              <div class="field">
+                <label for="filter-sampai">Sampai Tanggal</label>
+                <input id="filter-sampai" type="date">
+              </div>
+              <div class="field">
+                <label for="search-input">Cari Keterangan</label>
+                <input id="search-input" type="search" placeholder="Cari asal uang atau alasan...">
+              </div>
+              <button id="reset-filter-btn" type="button" class="btn btn-outline filter-reset-btn">Reset</button>
+            </div>
           </div>
 
-          <button id="tx-submit" type="submit" class="btn btn-primary btn-full">
-            Simpan Modal Awal
-          </button>
-        </form>
-      </section>
+          <dl id="period-recap" class="period-recap" aria-label="Rekap hasil filter dan periode">
+            <div class="recap-item">
+              <dt>Cocok</dt>
+              <dd id="recap-count" class="tabular">0 transaksi</dd>
+            </div>
+            <div class="recap-item">
+              <dt>Modal</dt>
+              <dd id="recap-modal" class="tabular value-in">Rp 0</dd>
+            </div>
+            <div class="recap-item">
+              <dt>Masuk</dt>
+              <dd id="recap-masuk" class="tabular value-in">+ Rp 0</dd>
+            </div>
+            <div class="recap-item">
+              <dt>Keluar</dt>
+              <dd id="recap-keluar" class="tabular value-out">- Rp 0</dd>
+            </div>
+            <div class="recap-item">
+              <dt>Neto Periode</dt>
+              <dd id="recap-neto" class="tabular">Rp 0</dd>
+            </div>
+          </dl>
 
-      <section class="panel ledger-panel" aria-labelledby="ledger-heading">
-        <div class="ledger-header">
-          <div>
-            <h2 id="ledger-heading" class="panel-title">Riwayat Mutasi Kas</h2>
-            <p id="ledger-count-info" class="panel-subtitle">Menampilkan catatan keluar masuk uang</p>
+          <div id="ledger-loading" class="state-box" role="status" aria-live="polite">
+            Memuat catatan kas dari MariaDB...
           </div>
-          <button id="refresh-btn" type="button" class="btn btn-outline">
-            Muat Ulang
-          </button>
-        </div>
 
-        <div class="ledger-controls">
-          <div class="filter-group" role="group" aria-label="Filter jenis transaksi">
-            <button type="button" class="filter-btn is-active" data-filter="semua" aria-pressed="true">Semua</button>
-            <button type="button" class="filter-btn" data-filter="modal_awal" aria-pressed="false">Modal Awal</button>
-            <button type="button" class="filter-btn" data-filter="masuk" aria-pressed="false">Uang Masuk</button>
-            <button type="button" class="filter-btn" data-filter="keluar" aria-pressed="false">Uang Keluar</button>
+          <div id="ledger-error" class="state-box state-error" role="alert" hidden>
+            <p id="ledger-error-text">Gagal memuat data dari server.</p>
+            <button id="retry-btn" type="button" class="btn btn-outline">Coba Lagi</button>
           </div>
 
-          <div class="search-field">
-            <label for="search-input" class="sr-only">Cari asal uang atau alasan pengeluaran</label>
-            <input
-              id="search-input"
-              type="search"
-              placeholder="Cari keterangan, asal uang, atau alasan..."
-            >
+          <div id="ledger-empty" class="state-box state-empty" hidden>
+            <p id="ledger-empty-text">Belum ada catatan kas.</p>
+            <button id="empty-action-btn" type="button" class="btn btn-primary">Isi Modal Awal</button>
           </div>
-        </div>
 
-        <div id="ledger-loading" class="state-box" role="status" aria-live="polite">
-          Memuat catatan kas dari MariaDB...
-        </div>
+          <div id="ledger-table-wrap" class="table-wrap" hidden>
+            <table class="ledger-table">
+              <thead>
+                <tr>
+                  <th scope="col">Tanggal</th>
+                  <th scope="col">Akun, Jenis &amp; Keterangan</th>
+                  <th scope="col" class="col-num">Nominal</th>
+                  <th scope="col" class="col-num">Saldo Akun</th>
+                  <th scope="col" class="col-actions">Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="ledger-tbody"></tbody>
+            </table>
+          </div>
 
-        <div id="ledger-error" class="state-box state-error" role="alert" hidden>
-          <p id="ledger-error-text">Gagal memuat data dari server.</p>
-          <button id="retry-btn" type="button" class="btn btn-outline">Coba Lagi</button>
-        </div>
-
-        <div id="ledger-empty" class="state-box state-empty" hidden>
-          <p id="ledger-empty-text">Belum ada catatan kas.</p>
-          <button id="empty-action-btn" type="button" class="btn btn-primary">Isi Modal Awal</button>
-        </div>
-
-        <div id="ledger-table-wrap" class="table-wrap" hidden>
-          <table class="ledger-table">
-            <thead>
-              <tr>
-                <th scope="col">Tanggal</th>
-                <th scope="col">Jenis &amp; Keterangan</th>
-                <th scope="col" class="col-num">Nominal</th>
-                <th scope="col" class="col-num">Saldo Setelah</th>
-                <th scope="col" class="col-actions">Aksi</th>
-              </tr>
-            </thead>
-            <tbody id="ledger-tbody"></tbody>
-          </table>
-        </div>
-      </section>
+          <div id="pagination-wrap" class="pagination-wrap" hidden>
+            <button id="load-more-btn" type="button" class="btn btn-outline btn-full">Muat Lebih Banyak</button>
+          </div>
+        </section>
+      </div>
     </div>
   </main>
 
@@ -216,63 +287,45 @@
     <form id="edit-form" class="modal-form" method="dialog" novalidate>
       <div class="modal-header">
         <h3 id="edit-dialog-title">Ubah Transaksi</h3>
-        <button id="edit-close-btn" type="button" class="btn btn-outline btn-compact" aria-label="Tutup dialog edit">
-          Tutup
-        </button>
+        <button id="edit-close-btn" type="button" class="btn btn-outline btn-compact" aria-label="Tutup dialog edit">Tutup</button>
       </div>
 
       <div id="edit-feedback" class="feedback" role="alert" hidden></div>
-
       <input type="hidden" id="edit-id">
 
-      <div class="field">
-        <label for="edit-jenis">Jenis Transaksi</label>
-        <select id="edit-jenis" name="jenis" required>
-          <option value="modal_awal">Modal Awal</option>
-          <option value="masuk">Tambah Saldo (Uang Masuk)</option>
-          <option value="keluar">Keluarkan Uang (Pengeluaran)</option>
-        </select>
+      <div class="form-row-pair">
+        <div class="field">
+          <label for="edit-akun">Akun Kas</label>
+          <select id="edit-akun" name="akun_id" required></select>
+        </div>
+
+        <div class="field">
+          <label for="edit-jenis">Jenis Transaksi</label>
+          <select id="edit-jenis" name="jenis" required>
+            <option value="modal_awal">Modal Awal</option>
+            <option value="masuk">Tambah Saldo (Uang Masuk)</option>
+            <option value="keluar">Keluarkan Uang (Pengeluaran)</option>
+          </select>
+        </div>
       </div>
 
       <div class="form-row-pair">
         <div class="field">
           <label for="edit-nominal">Nominal (Rp)</label>
-          <input
-            id="edit-nominal"
-            name="nominal"
-            type="number"
-            inputmode="numeric"
-            min="1"
-            step="1"
-            required
-            aria-describedby="edit-nominal-err"
-          >
+          <input id="edit-nominal" name="nominal" type="number" inputmode="numeric" min="1" step="1" required aria-describedby="edit-nominal-err">
           <p id="edit-nominal-err" class="field-error" role="alert" hidden></p>
         </div>
 
         <div class="field">
           <label for="edit-tanggal">Tanggal</label>
-          <input
-            id="edit-tanggal"
-            name="tanggal"
-            type="date"
-            required
-            aria-describedby="edit-tanggal-err"
-          >
+          <input id="edit-tanggal" name="tanggal" type="date" required aria-describedby="edit-tanggal-err">
           <p id="edit-tanggal-err" class="field-error" role="alert" hidden></p>
         </div>
       </div>
 
       <div class="field">
         <label id="edit-keterangan-label" for="edit-keterangan">Keterangan</label>
-        <textarea
-          id="edit-keterangan"
-          name="keterangan"
-          rows="3"
-          maxlength="255"
-          required
-          aria-describedby="edit-keterangan-err"
-        ></textarea>
+        <textarea id="edit-keterangan" name="keterangan" rows="3" maxlength="255" required aria-describedby="edit-keterangan-err"></textarea>
         <p id="edit-keterangan-err" class="field-error" role="alert" hidden></p>
       </div>
 
@@ -287,9 +340,7 @@
     <div class="modal-form">
       <div class="modal-header">
         <h3 id="delete-dialog-title">Hapus Transaksi</h3>
-        <button id="delete-close-btn" type="button" class="btn btn-outline btn-compact" aria-label="Tutup konfirmasi hapus">
-          Tutup
-        </button>
+        <button id="delete-close-btn" type="button" class="btn btn-outline btn-compact" aria-label="Tutup konfirmasi hapus">Tutup</button>
       </div>
 
       <p id="delete-summary" class="delete-summary"></p>
@@ -302,7 +353,50 @@
     </div>
   </dialog>
 
-  <div id="status-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+  <dialog id="akun-dialog" class="modal" aria-labelledby="akun-dialog-title">
+    <form id="akun-form" class="modal-form" method="dialog" novalidate>
+      <div class="modal-header">
+        <h3 id="akun-dialog-title">Tambah Akun Kas</h3>
+        <button id="akun-close-btn" type="button" class="btn btn-outline btn-compact" aria-label="Tutup dialog akun">Tutup</button>
+      </div>
+      <div id="akun-feedback" class="feedback" role="alert" hidden></div>
+      <div class="field">
+        <label for="akun-nama">Nama Akun Kas</label>
+        <input id="akun-nama" type="text" maxlength="80" placeholder="Contoh: Dompet E-Wallet" required>
+      </div>
+      <div class="modal-actions">
+        <button id="akun-cancel-btn" type="button" class="btn btn-outline">Batal</button>
+        <button id="akun-save-btn" type="submit" class="btn btn-primary">Simpan Akun</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="pass-dialog" class="modal" aria-labelledby="pass-dialog-title">
+    <form id="pass-form" class="modal-form" method="dialog" novalidate>
+      <div class="modal-header">
+        <h3 id="pass-dialog-title">Ganti Password</h3>
+        <button id="pass-close-btn" type="button" class="btn btn-outline btn-compact" aria-label="Tutup dialog ganti password">Tutup</button>
+      </div>
+      <div id="pass-feedback" class="feedback" role="alert" hidden></div>
+      <div class="field">
+        <label for="pass-old">Password Lama</label>
+        <input id="pass-old" type="password" autocomplete="current-password" required>
+      </div>
+      <div class="field">
+        <label for="pass-new">Password Baru (minimal 6 karakter)</label>
+        <input id="pass-new" type="password" autocomplete="new-password" minlength="6" required>
+      </div>
+      <div class="field">
+        <label for="pass-confirm">Ulangi Password Baru</label>
+        <input id="pass-confirm" type="password" autocomplete="new-password" minlength="6" required>
+      </div>
+      <div class="modal-actions">
+        <button id="pass-cancel-btn" type="button" class="btn btn-outline">Batal</button>
+        <button id="pass-save-btn" type="submit" class="btn btn-primary">Simpan Password</button>
+      </div>
+    </form>
+  </dialog>
+
   <script src="/app.js" defer></script>
 </body>
 </html>

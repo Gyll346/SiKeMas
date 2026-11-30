@@ -11,28 +11,36 @@ import (
 	"testing"
 )
 
-func TestValidationAndBalanceMath(t *testing.T) {
-	if formatRupiah(1500000) != "1.500.000" {
-		t.Fatalf("unexpected formatRupiah: %s", formatRupiah(1500000))
+func TestValidationPasswordAndCSV(t *testing.T) {
+	hash, err := hashPassword("rahasia123")
+	if err != nil {
+		t.Fatalf("hashPassword gagal: %v", err)
+	}
+	if !verifyPassword("rahasia123", hash) || verifyPassword("salah", hash) {
+		t.Fatal("verifikasi password PBKDF2 tidak sesuai")
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/api/transaksi", bytes.NewBufferString(`{"jenis":"keluar","nominal":5000,"keterangan":"   ","tanggal":"2026-11-28"}`))
+	if sanitizeCSVCell("=SUM(A1:A2)") != "'=SUM(A1:A2)" {
+		t.Fatal("formula CSV seharusnya dinetralkan")
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/transaksi", bytes.NewBufferString(`{"jenis":"keluar","nominal":5000,"keterangan":"   ","tanggal":"2026-11-30"}`))
 	rec := httptest.NewRecorder()
 	if _, err := parseAndValidateInput(rec, req); err == nil {
 		t.Fatal("expected error when keterangan is blank for keluar")
 	}
 
-	reqOk := httptest.NewRequest(http.MethodPost, "/api/transaksi", bytes.NewBufferString(`{"jenis":"masuk","nominal":100000,"keterangan":"Tambahan modal pemilik","tanggal":"2026-11-28"}`))
+	reqOk := httptest.NewRequest(http.MethodPost, "/api/transaksi", bytes.NewBufferString(`{"akun_id":2,"jenis":"masuk","nominal":100000,"keterangan":"Tambahan modal pemilik","tanggal":"2026-11-30"}`))
 	in, err := parseAndValidateInput(rec, reqOk)
 	if err != nil {
 		t.Fatalf("unexpected validation error: %v", err)
 	}
-	if in.Nominal != 100000 || in.Jenis != JenisMasuk {
+	if in.AkunID != 2 || in.Nominal != 100000 || in.Jenis != JenisMasuk {
 		t.Fatalf("unexpected parsed input: %+v", in)
 	}
 }
 
-func TestEndToEndCRUDWithMariaDB(t *testing.T) {
+func TestEndToEndWithIsolatedMariaDB(t *testing.T) {
 	loadEnvFile(".env")
 	testDB := strings.TrimSpace(os.Getenv("SIKEMAS_TEST_DB"))
 	if testDB == "" {
@@ -52,15 +60,37 @@ func TestEndToEndCRUDWithMariaDB(t *testing.T) {
 	if err := ensureSchema(db); err != nil {
 		t.Fatalf("ensureSchema gagal: %v", err)
 	}
-	if _, err := db.Exec(`DELETE FROM transaksi`); err != nil {
-		t.Fatalf("gagal membersihkan tabel transaksi untuk test: %v", err)
-	}
-	defer func() {
+	clean := func() {
 		_, _ = db.Exec(`DELETE FROM transaksi`)
-	}()
+		_, _ = db.Exec(`DELETE FROM sesi`)
+		_, _ = db.Exec(`DELETE FROM akun_kas WHERE id > 2`)
+	}
+	clean()
+	defer clean()
 
 	srv := &appServer{db: db}
 	h := srv.routes()
+
+	// 1. Belum login harus ditolak (401)
+	rUnauth := httptest.NewRequest(http.MethodGet, "/api/transaksi", nil)
+	recUnauth := httptest.NewRecorder()
+	h.ServeHTTP(recUnauth, rUnauth)
+	if recUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when unauthenticated, got %d", recUnauth.Code)
+	}
+
+	// 2. Login sebagai admin
+	loginBody := bytes.NewBufferString(`{"username":"admin","password":"sikemas123"}`)
+	rLogin := httptest.NewRequest(http.MethodPost, "/api/login", loginBody)
+	recLogin := httptest.NewRecorder()
+	h.ServeHTTP(recLogin, rLogin)
+	if recLogin.Code != http.StatusOK {
+		t.Fatalf("login expected 200, got %d: %s", recLogin.Code, recLogin.Body.String())
+	}
+	cookies := recLogin.Result().Cookies()
+	if len(cookies) == 0 {
+		t.Fatal("expected session cookie after login")
+	}
 
 	doJSON := func(method, path string, body any) *httptest.ResponseRecorder {
 		var buf bytes.Buffer
@@ -69,92 +99,148 @@ func TestEndToEndCRUDWithMariaDB(t *testing.T) {
 		}
 		req := httptest.NewRequest(method, path, &buf)
 		req.Header.Set("Content-Type", "application/json")
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		return rec
 	}
 
-	// 1. Input Modal Awal 1.000.000
+	// 3. Modal awal 1.000.000 di Kas Tunai (akun_id = 1)
 	r1 := doJSON(http.MethodPost, "/api/transaksi", map[string]any{
+		"akun_id":    1,
 		"jenis":      "modal_awal",
 		"nominal":    1000000,
 		"keterangan": "Modal awal kas toko",
-		"tanggal":    "2026-11-28",
+		"tanggal":    "2026-11-29",
 	})
 	if r1.Code != http.StatusCreated {
 		t.Fatalf("POST modal_awal expected 201, got %d: %s", r1.Code, r1.Body.String())
 	}
 
-	// 2. Pengeluaran melebihi saldo harus ditolak (422)
+	// 4. Transfer 400.000 dari Kas Tunai (1) ke Rekening Bank (2)
+	rTrf := doJSON(http.MethodPost, "/api/transfer", map[string]any{
+		"dari_akun_id": 1,
+		"ke_akun_id":   2,
+		"nominal":      400000,
+		"tanggal":      "2026-11-30",
+		"keterangan":   "Setor tunai ke bank",
+	})
+	if rTrf.Code != http.StatusCreated {
+		t.Fatalf("POST transfer expected 201, got %d: %s", rTrf.Code, rTrf.Body.String())
+	}
+
+	// 5. Pengeluaran di Kas Tunai melebihi sisa 600.000 harus ditolak (422)
 	rOver := doJSON(http.MethodPost, "/api/transaksi", map[string]any{
+		"akun_id":    1,
 		"jenis":      "keluar",
-		"nominal":    1200000,
-		"keterangan": "Pembelian alat",
-		"tanggal":    "2026-11-28",
+		"nominal":    700000,
+		"keterangan": "Tes over per akun",
+		"tanggal":    "2026-11-30",
 	})
 	if rOver.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("expected 422 for overdraft, got %d: %s", rOver.Code, rOver.Body.String())
+		t.Fatalf("expected 422 for per-account overdraft, got %d: %s", rOver.Code, rOver.Body.String())
 	}
 
-	// 3. Keluarkan uang 350.000 dengan alasan
-	r2 := doJSON(http.MethodPost, "/api/transaksi", map[string]any{
+	// 6. Pengeluaran sah 150.000 di Rekening Bank (2)
+	rOut := doJSON(http.MethodPost, "/api/transaksi", map[string]any{
+		"akun_id":    2,
 		"jenis":      "keluar",
-		"nominal":    350000,
-		"keterangan": "Beli bahan baku kemasan",
-		"tanggal":    "2026-11-28",
+		"nominal":    150000,
+		"keterangan": "Bayar tagihan internet",
+		"tanggal":    "2026-11-30",
 	})
-	if r2.Code != http.StatusCreated {
-		t.Fatalf("POST keluar expected 201, got %d: %s", r2.Code, r2.Body.String())
+	if rOut.Code != http.StatusCreated {
+		t.Fatalf("POST keluar bank expected 201, got %d: %s", rOut.Code, rOut.Body.String())
 	}
-	var created2 struct {
+	var createdOut struct {
 		ID int64 `json:"id"`
 	}
-	_ = json.Unmarshal(r2.Body.Bytes(), &created2)
+	_ = json.Unmarshal(rOut.Body.Bytes(), &createdOut)
 
-	// 4. Tambah saldo 250.000 dengan sumber asal uang
-	r3 := doJSON(http.MethodPost, "/api/transaksi", map[string]any{
-		"jenis":      "masuk",
-		"nominal":    250000,
-		"keterangan": "Penjualan tunai sore",
-		"tanggal":    "2026-11-28",
-	})
-	if r3.Code != http.StatusCreated {
-		t.Fatalf("POST masuk expected 201, got %d: %s", r3.Code, r3.Body.String())
-	}
-
-	// 5. Update transaksi keluar dari 350.000 -> 400.000
-	rPut := doJSON(http.MethodPut, "/api/transaksi/"+strconv.FormatInt(created2.ID, 10), map[string]any{
-		"jenis":      "keluar",
-		"nominal":    400000,
-		"keterangan": "Beli bahan baku kemasan dan lakban",
-		"tanggal":    "2026-11-28",
-	})
-	if rPut.Code != http.StatusOK {
-		t.Fatalf("PUT expected 200, got %d: %s", rPut.Code, rPut.Body.String())
-	}
-
-	// 6. Read & cek saldo: 1.000.000 - 400.000 + 250.000 = 850.000
-	rList := doJSON(http.MethodGet, "/api/transaksi", nil)
+	// 7. Filter tanggal 2026-11-30..2026-11-30 + pagination limit=2
+	rList := doJSON(http.MethodGet, "/api/transaksi?dari=2026-11-30&sampai=2026-11-30&limit=2&offset=0", nil)
 	if rList.Code != http.StatusOK {
-		t.Fatalf("GET expected 200, got %d", rList.Code)
+		t.Fatalf("GET filtered list expected 200, got %d", rList.Code)
 	}
 	var listResp TransaksiListResponse
 	if err := json.Unmarshal(rList.Body.Bytes(), &listResp); err != nil {
 		t.Fatalf("decode list error: %v", err)
 	}
-	if listResp.Ringkasan.SaldoSaatIni != 850000 || listResp.Ringkasan.JumlahTransaksi != 3 {
-		t.Fatalf("unexpected ringkasan: %+v", listResp.Ringkasan)
+	if len(listResp.Items) != 2 || !listResp.HasMore || listResp.RekapPeriode.TotalCocok != 3 {
+		t.Fatalf("unexpected pagination/recap: len=%d hasMore=%v recap=%+v", len(listResp.Items), listResp.HasMore, listResp.RekapPeriode)
+	}
+	// Total saldo: 1.000.000 - 150.000 = 850.000 (Kas Tunai 600.000, Rekening Bank 250.000)
+	if listResp.Ringkasan.SaldoSaatIni != 850000 || listResp.Ringkasan.Akun[0].Saldo != 600000 || listResp.Ringkasan.Akun[1].Saldo != 250000 {
+		t.Fatalf("unexpected ringkasan/akun balances: %+v", listResp.Ringkasan)
 	}
 
-	// 7. Delete transaksi keluar, saldo jadi 1.250.000
-	rDel := doJSON(http.MethodDelete, "/api/transaksi/"+strconv.FormatInt(created2.ID, 10), nil)
+	// 8. Ekspor CSV dan Backup SQL
+	rCsv := doJSON(http.MethodGet, "/api/transaksi/export?akun_id=2", nil)
+	if rCsv.Code != http.StatusOK || !strings.Contains(rCsv.Body.String(), "Bayar tagihan internet") {
+		t.Fatalf("CSV export failed: code=%d body=%s", rCsv.Code, rCsv.Body.String())
+	}
+	rBackup := doJSON(http.MethodGet, "/api/backup", nil)
+	if rBackup.Code != http.StatusOK || !strings.Contains(rBackup.Body.String(), "INSERT INTO transaksi") {
+		t.Fatalf("SQL backup failed: code=%d", rBackup.Code)
+	}
+
+	// 9. Update & Delete
+	rPut := doJSON(http.MethodPut, "/api/transaksi/"+strconv.FormatInt(createdOut.ID, 10), map[string]any{
+		"akun_id":    2,
+		"jenis":      "keluar",
+		"nominal":    100000,
+		"keterangan": "Bayar internet paket hemat",
+		"tanggal":    "2026-11-30",
+	})
+	if rPut.Code != http.StatusOK {
+		t.Fatalf("PUT expected 200, got %d: %s", rPut.Code, rPut.Body.String())
+	}
+	rDel := doJSON(http.MethodDelete, "/api/transaksi/"+strconv.FormatInt(createdOut.ID, 10), nil)
 	if rDel.Code != http.StatusOK {
-		t.Fatalf("DELETE expected 200, got %d: %s", rDel.Code, rDel.Body.String())
+		t.Fatalf("DELETE expected 200, got %d", rDel.Code)
 	}
 
-	rAfterDel := doJSON(http.MethodGet, "/api/transaksi", nil)
-	_ = json.Unmarshal(rAfterDel.Body.Bytes(), &listResp)
-	if listResp.Ringkasan.SaldoSaatIni != 1250000 || listResp.Ringkasan.JumlahTransaksi != 2 {
-		t.Fatalf("unexpected ringkasan after delete: %+v", listResp.Ringkasan)
+	// 10. Tambah dan hapus akun kas (akun bertransaksi ditolak 409, akun kosong berhasil 200)
+	rDelBusyAkun := doJSON(http.MethodDelete, "/api/akun/2", nil)
+	if rDelBusyAkun.Code != http.StatusConflict {
+		t.Fatalf("expected 409 deleting account with transactions, got %d: %s", rDelBusyAkun.Code, rDelBusyAkun.Body.String())
+	}
+	rAkunNew := doJSON(http.MethodPost, "/api/akun", map[string]any{"nama": "Dompet E-Wallet"})
+	if rAkunNew.Code != http.StatusCreated {
+		t.Fatalf("POST akun expected 201, got %d: %s", rAkunNew.Code, rAkunNew.Body.String())
+	}
+	var createdAkun struct {
+		ID int64 `json:"id"`
+	}
+	_ = json.Unmarshal(rAkunNew.Body.Bytes(), &createdAkun)
+	rDelAkun := doJSON(http.MethodDelete, "/api/akun/"+strconv.FormatInt(createdAkun.ID, 10), nil)
+	if rDelAkun.Code != http.StatusOK {
+		t.Fatalf("DELETE empty akun expected 200, got %d: %s", rDelAkun.Code, rDelAkun.Body.String())
+	}
+
+	// 11. Ganti password (password lama salah ditolak 401, valid berhasil 200 & bisa login)
+	rBadPass := doJSON(http.MethodPut, "/api/password", map[string]any{
+		"password_lama": "salah123",
+		"password_baru": "barupass123",
+	})
+	if rBadPass.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for wrong old password, got %d", rBadPass.Code)
+	}
+	rGoodPass := doJSON(http.MethodPut, "/api/password", map[string]any{
+		"password_lama": "sikemas123",
+		"password_baru": "barupass123",
+	})
+	if rGoodPass.Code != http.StatusOK {
+		t.Fatalf("PUT password expected 200, got %d: %s", rGoodPass.Code, rGoodPass.Body.String())
+	}
+	// Kembalikan ke password default test agar test tetap idempoten
+	rRestorePass := doJSON(http.MethodPut, "/api/password", map[string]any{
+		"password_lama": "barupass123",
+		"password_baru": "sikemas123",
+	})
+	if rRestorePass.Code != http.StatusOK {
+		t.Fatalf("restore password expected 200, got %d: %s", rRestorePass.Code, rRestorePass.Body.String())
 	}
 }

@@ -4,11 +4,12 @@ Aplikasi CRUD pencatatan keluar masuk uang kas berbasis **Go** (dijalankan di se
 
 ## Fitur Utama
 
-- Input **Modal Awal** kas.
-- Catat **Uang Keluar** dengan alasan penggunaan uang.
-- Catat **Tambah Saldo (Uang Masuk)** dengan keterangan asal uang.
-- Lihat ringkasan saldo saat ini, total modal awal, total masuk, total keluar, dan saldo berjalan per transaksi.
-- Filter jenis transaksi, pencarian keterangan, ubah (`PUT`), dan hapus (`DELETE`) transaksi dengan proteksi agar saldo tidak menjadi negatif.
+- **Autentikasi Session/Cookie:** login menggunakan akun default (`admin` / `sikemas123`) serta fitur **Ganti Password** dari UI.
+- **Multi-Akun Kas & Transfer:** pisahkan saldo antara **Kas Tunai**, **Rekening Bank**, atau akun kas tambahan lain, serta transfer saldo antar akun secara atomik.
+- **Pencatatan Kas:** input **Modal Awal**, **Tambah Saldo** (dengan sumber asal uang), dan **Keluarkan Uang** (dengan alasan penggunaan dan proteksi agar saldo akun tidak negatif).
+- **Filter Rentang Tanggal, Pencarian & Rekap Periode:** filter berdasarkan akun, jenis, kata kunci, dan rentang tanggal (`dari` hingga `sampai`) beserta rekap masuk/keluar/neto periode.
+- **Pagination & Ekspor CSV:** tabel riwayat dimuat bertahap (`LIMIT/OFFSET`) dengan tombol muat lebih banyak dan ekspor hasil filter ke file `.csv`.
+- **Backup Otomatis & Manual:** server Go membuat snapshot SQL harian ke folder `backups/` secara berkala, tersedia tombol **Unduh Backup** di aplikasi, serta skrip `scripts/backup.ps1` berbasis `mariadb-dump`.
 
 ## Menjalankan Aplikasi
 
@@ -24,10 +25,15 @@ docker compose up -d
 go run .
 ```
 
-3. Akses aplikasi:
+3. Akses aplikasi di `http://localhost:8080` dan masuk dengan akun default:
+   - Username: `admin`
+   - Password: `sikemas123`
 
-- Aplikasi SiKeMas: `http://localhost:8080`
-- phpMyAdmin: `http://localhost:8081` (database `sikemas`, user `sikemas`, password `sikemas123`)
+4. (Opsional) Menjalankan backup `mariadb-dump` manual atau lewat Task Scheduler:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\backup.ps1
+```
 
 ## Menjalankan Pengujian
 
