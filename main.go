@@ -29,6 +29,7 @@ import (
 	"unicode/utf8"
 
 	_ "github.com/go-sql-driver/mysql"
+	_ "modernc.org/sqlite"
 )
 
 //go:embed web/*
@@ -121,55 +122,64 @@ type ledgerFilter struct {
 }
 
 type appServer struct {
-	db      *sql.DB
-	limiter *rateLimiter
+	db       *sql.DB
+	isSQLite bool
+	limiter  *rateLimiter
 }
 
-func newAppServer(db *sql.DB) *appServer {
+func newAppServer(db *sql.DB, isSQLite ...bool) *appServer {
+	sqliteMode := len(isSQLite) > 0 && isSQLite[0]
 	return &appServer{
-		db:      db,
-		limiter: newRateLimiter(5, time.Minute),
+		db:       db,
+		isSQLite: sqliteMode,
+		limiter:  newRateLimiter(5, time.Minute),
 	}
 }
 
-func main() {
-	loadEnvFile(".env")
-
-	db, err := openDB()
-	if err != nil {
-		log.Fatalf("gagal membuka koneksi database: %v", err)
+func (s *appServer) forUpdate() string {
+	if s != nil && s.isSQLite {
+		return ""
 	}
-	defer db.Close()
+	return " FOR UPDATE"
+}
 
-	if err := ensureSchema(db); err != nil {
-		log.Fatalf("gagal menyiapkan skema database: %v", err)
+func isSQLiteDriver(driver string) bool {
+	d := strings.ToLower(strings.TrimSpace(driver))
+	return d == "sqlite" || d == "sqlite3"
+}
+
+func isUniqueViolation(err error) bool {
+	if err == nil {
+		return false
 	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "duplicate") || strings.Contains(msg, "unique constraint")
+}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+type sqlDate struct {
+	str string
+}
 
-	backupDir := envOrDefault("BACKUP_DIR", "backups")
-	intervalHours, _ := strconv.Atoi(envOrDefault("BACKUP_INTERVAL_HOURS", "24"))
-	if backupDir != "" && intervalHours > 0 {
-		startAutoBackup(ctx, db, backupDir, time.Duration(intervalHours)*time.Hour)
+func (d *sqlDate) Scan(src any) error {
+	switch v := src.(type) {
+	case time.Time:
+		d.str = v.Format("2006-01-02")
+	case string:
+		d.str = strings.TrimSpace(v)
+		if len(d.str) >= 10 {
+			d.str = d.str[:10]
+		}
+	case []byte:
+		d.str = strings.TrimSpace(string(v))
+		if len(d.str) >= 10 {
+			d.str = d.str[:10]
+		}
+	case nil:
+		d.str = ""
+	default:
+		return fmt.Errorf("format tanggal tidak didukung: %T", src)
 	}
-
-	srv := newAppServer(db)
-	host := envOrDefault("APP_HOST", "127.0.0.1")
-	port := envOrDefault("APP_PORT", "8080")
-	httpSrv := &http.Server{
-		Addr:              host + ":" + port,
-		Handler:           srv.routes(),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
-
-	log.Printf("SiKeMas berjalan di http://%s:%s", host, port)
-	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Fatalf("server berhenti: %v", err)
-	}
+	return nil
 }
 
 func (s *appServer) routes() http.Handler {
@@ -257,8 +267,8 @@ func (s *appServer) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 			SELECT p.id, p.username
 			FROM sesi s
 			JOIN pengguna p ON p.id = s.pengguna_id
-			WHERE s.token = ? AND s.kedaluwarsa > NOW()
-		`, hashToken(c.Value)).Scan(&user.ID, &user.Username)
+			WHERE s.token = ? AND s.kedaluwarsa > ?
+		`, hashToken(c.Value), time.Now().UTC().Format("2006-01-02 15:04:05")).Scan(&user.ID, &user.Username)
 		if err != nil {
 			writeJSONError(w, http.StatusUnauthorized, "Sesi tidak valid atau sudah berakhir.")
 			return
@@ -313,9 +323,10 @@ func (s *appServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, _ = s.db.ExecContext(ctx, `DELETE FROM sesi WHERE kedaluwarsa <= NOW()`)
-	expiry := time.Now().Add(7 * 24 * time.Hour)
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO sesi (token, pengguna_id, kedaluwarsa) VALUES (?, ?, ?)`, hashToken(token), userID, expiry); err != nil {
+	nowUTC := time.Now().UTC()
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM sesi WHERE kedaluwarsa <= ?`, nowUTC.Format("2006-01-02 15:04:05"))
+	expiry := nowUTC.Add(7 * 24 * time.Hour)
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO sesi (token, pengguna_id, kedaluwarsa) VALUES (?, ?, ?)`, hashToken(token), userID, expiry.Format("2006-01-02 15:04:05")); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "Gagal menyimpan sesi login.")
 		return
 	}
@@ -420,7 +431,7 @@ func (s *appServer) handleUpdateMe(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if _, err := s.db.ExecContext(ctx, `UPDATE pengguna SET username = ?, password_hash = ? WHERE id = ?`, in.Username, nextHash, user.ID); err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "duplicate") {
+		if isUniqueViolation(err) {
 			writeJSONError(w, http.StatusConflict, "Nama pengguna sudah digunakan.")
 			return
 		}
@@ -472,7 +483,7 @@ func (s *appServer) handleCreateAkun(w http.ResponseWriter, r *http.Request) {
 
 	res, err := s.db.ExecContext(ctx, `INSERT INTO akun_kas (nama) VALUES (?)`, in.Nama)
 	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "duplicate") {
+		if isUniqueViolation(err) {
 			writeJSONError(w, http.StatusConflict, "Nama akun kas sudah ada.")
 			return
 		}
@@ -496,7 +507,7 @@ func (s *appServer) handleDeleteAkun(w http.ResponseWriter, r *http.Request) {
 
 	s.withLedgerTx(w, r, func(ctx context.Context, tx *sql.Tx) (int, any, error) {
 		var nama string
-		err := tx.QueryRowContext(ctx, `SELECT nama FROM akun_kas WHERE id = ? FOR UPDATE`, id).Scan(&nama)
+		err := tx.QueryRowContext(ctx, `SELECT nama FROM akun_kas WHERE id = ?`+s.forUpdate(), id).Scan(&nama)
 		if errors.Is(err, sql.ErrNoRows) {
 			return http.StatusNotFound, nil, errors.New("Akun kas tidak ditemukan.")
 		}
@@ -505,7 +516,7 @@ func (s *appServer) handleDeleteAkun(w http.ResponseWriter, r *http.Request) {
 		}
 
 		var totalAkun int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM akun_kas FOR UPDATE`).Scan(&totalAkun); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM akun_kas`+s.forUpdate()).Scan(&totalAkun); err != nil {
 			return http.StatusInternalServerError, nil, errors.New("Gagal memeriksa jumlah akun kas.")
 		}
 		if totalAkun <= 1 {
@@ -513,7 +524,7 @@ func (s *appServer) handleDeleteAkun(w http.ResponseWriter, r *http.Request) {
 		}
 
 		var txCount int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM transaksi WHERE akun_id = ? FOR UPDATE`, id).Scan(&txCount); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM transaksi WHERE akun_id = ?`+s.forUpdate(), id).Scan(&txCount); err != nil {
 			return http.StatusInternalServerError, nil, errors.New("Gagal memeriksa riwayat transaksi akun.")
 		}
 		if txCount > 0 {
@@ -611,14 +622,14 @@ func (s *appServer) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var id, nominal, saldoSetelah int64
 		var akunNama, jenis, ket string
-		var tgl time.Time
+		var tgl sqlDate
 		if err := rows.Scan(&id, &akunNama, &jenis, &nominal, &ket, &tgl, &saldoSetelah); err != nil {
 			log.Printf("gagal memindai baris ekspor csv: %v", err)
 			break
 		}
 		_ = cw.Write([]string{
 			strconv.FormatInt(id, 10),
-			tgl.Format("2006-01-02"),
+			tgl.str,
 			sanitizeCSVCell(akunNama),
 			jenis,
 			strconv.FormatInt(nominal, 10),
@@ -640,7 +651,7 @@ func (s *appServer) handleCreateTransaksi(w http.ResponseWriter, r *http.Request
 	}
 
 	s.withLedgerTx(w, r, func(ctx context.Context, tx *sql.Tx) (int, any, error) {
-		akunMap, err := lockAccounts(ctx, tx, in.AkunID)
+		akunMap, err := s.lockAccounts(ctx, tx, in.AkunID)
 		if err != nil {
 			return http.StatusInternalServerError, nil, errors.New("Gagal mengunci akun kas.")
 		}
@@ -649,7 +660,7 @@ func (s *appServer) handleCreateTransaksi(w http.ResponseWriter, r *http.Request
 			return http.StatusBadRequest, nil, errors.New("Akun kas tidak ditemukan.")
 		}
 
-		balances, err := fetchLockedAccountBalances(ctx, tx, in.AkunID)
+		balances, err := s.fetchLockedAccountBalances(ctx, tx, in.AkunID)
 		if err != nil {
 			return http.StatusInternalServerError, nil, errors.New("Gagal memeriksa saldo akun.")
 		}
@@ -707,7 +718,7 @@ func (s *appServer) handleTransfer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.withLedgerTx(w, r, func(ctx context.Context, tx *sql.Tx) (int, any, error) {
-		akunMap, err := lockAccounts(ctx, tx, in.DariAkunID, in.KeAkunID)
+		akunMap, err := s.lockAccounts(ctx, tx, in.DariAkunID, in.KeAkunID)
 		if err != nil {
 			return http.StatusInternalServerError, nil, errors.New("Gagal mengunci akun kas.")
 		}
@@ -717,7 +728,7 @@ func (s *appServer) handleTransfer(w http.ResponseWriter, r *http.Request) {
 			return http.StatusBadRequest, nil, errors.New("Akun asal atau tujuan tidak ditemukan.")
 		}
 
-		balances, err := fetchLockedAccountBalances(ctx, tx, in.DariAkunID)
+		balances, err := s.fetchLockedAccountBalances(ctx, tx, in.DariAkunID)
 		if err != nil {
 			return http.StatusInternalServerError, nil, errors.New("Gagal memeriksa saldo akun asal.")
 		}
@@ -780,7 +791,7 @@ func (s *appServer) handleUpdateTransaksi(w http.ResponseWriter, r *http.Request
 			return http.StatusInternalServerError, nil, errors.New("Gagal membaca transaksi.")
 		}
 
-		akunMap, err := lockAccounts(ctx, tx, oldAkunID, in.AkunID)
+		akunMap, err := s.lockAccounts(ctx, tx, oldAkunID, in.AkunID)
 		if err != nil {
 			return http.StatusInternalServerError, nil, errors.New("Gagal mengunci akun kas.")
 		}
@@ -788,7 +799,7 @@ func (s *appServer) handleUpdateTransaksi(w http.ResponseWriter, r *http.Request
 			return http.StatusBadRequest, nil, errors.New("Akun kas tidak ditemukan.")
 		}
 
-		err = tx.QueryRowContext(ctx, `SELECT akun_id, jenis, nominal FROM transaksi WHERE id = ? FOR UPDATE`, id).Scan(&oldAkunID, &oldJenisStr, &oldNominal)
+		err = tx.QueryRowContext(ctx, `SELECT akun_id, jenis, nominal FROM transaksi WHERE id = ?`+s.forUpdate(), id).Scan(&oldAkunID, &oldJenisStr, &oldNominal)
 		if errors.Is(err, sql.ErrNoRows) {
 			return http.StatusNotFound, nil, errors.New("Transaksi tidak ditemukan.")
 		}
@@ -796,7 +807,7 @@ func (s *appServer) handleUpdateTransaksi(w http.ResponseWriter, r *http.Request
 			return http.StatusInternalServerError, nil, errors.New("Gagal mengunci transaksi.")
 		}
 
-		balances, err := fetchLockedAccountBalances(ctx, tx, oldAkunID, in.AkunID)
+		balances, err := s.fetchLockedAccountBalances(ctx, tx, oldAkunID, in.AkunID)
 		if err != nil {
 			return http.StatusInternalServerError, nil, errors.New("Gagal menghitung saldo akun.")
 		}
@@ -845,12 +856,12 @@ func (s *appServer) handleDeleteTransaksi(w http.ResponseWriter, r *http.Request
 			return http.StatusInternalServerError, nil, errors.New("Gagal membaca transaksi.")
 		}
 
-		akunMap, err := lockAccounts(ctx, tx, akunID)
+		akunMap, err := s.lockAccounts(ctx, tx, akunID)
 		if err != nil {
 			return http.StatusInternalServerError, nil, errors.New("Gagal mengunci akun kas.")
 		}
 
-		err = tx.QueryRowContext(ctx, `SELECT akun_id, jenis, nominal FROM transaksi WHERE id = ? FOR UPDATE`, id).Scan(&akunID, &jenisStr, &nominal)
+		err = tx.QueryRowContext(ctx, `SELECT akun_id, jenis, nominal FROM transaksi WHERE id = ?`+s.forUpdate(), id).Scan(&akunID, &jenisStr, &nominal)
 		if errors.Is(err, sql.ErrNoRows) {
 			return http.StatusNotFound, nil, errors.New("Transaksi tidak ditemukan.")
 		}
@@ -858,7 +869,7 @@ func (s *appServer) handleDeleteTransaksi(w http.ResponseWriter, r *http.Request
 			return http.StatusInternalServerError, nil, errors.New("Gagal mengunci transaksi.")
 		}
 
-		balances, err := fetchLockedAccountBalances(ctx, tx, akunID)
+		balances, err := s.fetchLockedAccountBalances(ctx, tx, akunID)
 		if err != nil {
 			return http.StatusInternalServerError, nil, errors.New("Gagal menghitung saldo akun.")
 		}
@@ -885,7 +896,7 @@ func (s *appServer) handleDownloadBackup(w http.ResponseWriter, r *http.Request)
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 
-	sqlDump, err := dumpDatabaseSQL(ctx, s.db)
+	sqlDump, err := dumpDatabaseSQL(ctx, s.db, s.isSQLite)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "Gagal membuat backup database.")
 		return
@@ -1005,12 +1016,12 @@ func (s *appServer) fetchTransactionsPage(ctx context.Context, f ledgerFilter) (
 	for rows.Next() {
 		var t Transaksi
 		var jenisStr string
-		var tgl time.Time
+		var tgl sqlDate
 		if err := rows.Scan(&t.ID, &t.AkunID, &t.AkunNama, &jenisStr, &t.Nominal, &t.Keterangan, &tgl, &t.SaldoSetelah); err != nil {
 			return nil, false, err
 		}
 		t.Jenis = JenisTransaksi(jenisStr)
-		t.Tanggal = tgl.Format("2006-01-02")
+		t.Tanggal = tgl.str
 		items = append(items, t)
 	}
 	if err := rows.Err(); err != nil {
@@ -1122,7 +1133,7 @@ func uniqueSortedIDs(ids ...int64) []int64 {
 	return out
 }
 
-func lockAccounts(ctx context.Context, tx *sql.Tx, akunIDs ...int64) (map[int64]string, error) {
+func (s *appServer) lockAccounts(ctx context.Context, tx *sql.Tx, akunIDs ...int64) (map[int64]string, error) {
 	ids := uniqueSortedIDs(akunIDs...)
 	if len(ids) == 0 {
 		return map[int64]string{}, nil
@@ -1135,7 +1146,7 @@ func lockAccounts(ctx context.Context, tx *sql.Tx, akunIDs ...int64) (map[int64]
 		args[i] = id
 	}
 
-	rows, err := tx.QueryContext(ctx, `SELECT id, nama FROM akun_kas WHERE id IN (`+placeholders+`) ORDER BY id ASC FOR UPDATE`, args...)
+	rows, err := tx.QueryContext(ctx, `SELECT id, nama FROM akun_kas WHERE id IN (`+placeholders+`) ORDER BY id ASC`+s.forUpdate(), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1153,7 +1164,7 @@ func lockAccounts(ctx context.Context, tx *sql.Tx, akunIDs ...int64) (map[int64]
 	return out, rows.Err()
 }
 
-func fetchLockedAccountBalances(ctx context.Context, tx *sql.Tx, akunIDs ...int64) (map[int64]int64, error) {
+func (s *appServer) fetchLockedAccountBalances(ctx context.Context, tx *sql.Tx, akunIDs ...int64) (map[int64]int64, error) {
 	ids := uniqueSortedIDs(akunIDs...)
 	out := make(map[int64]int64, len(ids))
 	if len(ids) == 0 {
@@ -1171,9 +1182,7 @@ func fetchLockedAccountBalances(ctx context.Context, tx *sql.Tx, akunIDs ...int6
 		SELECT akun_id, COALESCE(SUM(CASE WHEN jenis = 'keluar' THEN -nominal ELSE nominal END), 0)
 		FROM transaksi
 		WHERE akun_id IN (`+placeholders+`)
-		GROUP BY akun_id
-		FOR UPDATE
-	`, args...)
+		GROUP BY akun_id`+s.forUpdate(), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1402,7 +1411,8 @@ func (l *rateLimiter) reset(key string) {
 	delete(l.hits, key)
 }
 
-func dumpDatabaseSQL(ctx context.Context, db *sql.DB) (string, error) {
+func dumpDatabaseSQL(ctx context.Context, db *sql.DB, sqliteFlag ...bool) (string, error) {
+	sqliteMode := (len(sqliteFlag) > 0 && sqliteFlag[0]) || isSQLiteDriver(os.Getenv("DB_DRIVER"))
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return "", err
@@ -1410,17 +1420,27 @@ func dumpDatabaseSQL(ctx context.Context, db *sql.DB) (string, error) {
 	defer tx.Rollback()
 
 	var b strings.Builder
-	b.WriteString("-- SiKeMas SQL Backup: ")
-	b.WriteString(time.Now().Format(time.RFC3339))
-	b.WriteString("\nSET FOREIGN_KEY_CHECKS=0;\n\n")
-	b.WriteString(`CREATE TABLE IF NOT EXISTS akun_kas (
+	if sqliteMode {
+		b.WriteString("-- SiKeMas SQLite Backup: ")
+		b.WriteString(time.Now().Format(time.RFC3339))
+		b.WriteString("\nPRAGMA foreign_keys=OFF;\nBEGIN TRANSACTION;\n\n")
+		for _, stmt := range sqliteSchemaTableStmts() {
+			b.WriteString(stmt)
+			b.WriteString(";\n")
+		}
+		b.WriteByte('\n')
+	} else {
+		b.WriteString("-- SiKeMas SQL Backup: ")
+		b.WriteString(time.Now().Format(time.RFC3339))
+		b.WriteString("\nSET FOREIGN_KEY_CHECKS=0;\n\n")
+		b.WriteString(`CREATE TABLE IF NOT EXISTS akun_kas (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   nama VARCHAR(80) NOT NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uq_akun_nama (nama)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 `)
-	b.WriteString(`CREATE TABLE IF NOT EXISTS transaksi (
+		b.WriteString(`CREATE TABLE IF NOT EXISTS transaksi (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   akun_id BIGINT UNSIGNED NOT NULL DEFAULT 1,
   jenis ENUM('modal_awal', 'masuk', 'keluar') NOT NULL,
@@ -1434,6 +1454,12 @@ func dumpDatabaseSQL(ctx context.Context, db *sql.DB) (string, error) {
   CONSTRAINT fk_transaksi_akun FOREIGN KEY (akun_id) REFERENCES akun_kas(id) ON UPDATE CASCADE ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 `)
+	}
+
+	esc := sqlEscape
+	if sqliteMode {
+		esc = sqliteEscape
+	}
 
 	akunRows, err := tx.QueryContext(ctx, `SELECT id, nama FROM akun_kas ORDER BY id ASC`)
 	if err != nil {
@@ -1446,7 +1472,11 @@ func dumpDatabaseSQL(ctx context.Context, db *sql.DB) (string, error) {
 			akunRows.Close()
 			return "", err
 		}
-		fmt.Fprintf(&b, "INSERT INTO akun_kas (id, nama) VALUES (%d, '%s') ON DUPLICATE KEY UPDATE nama=VALUES(nama);\n", id, sqlEscape(nama))
+		if sqliteMode {
+			fmt.Fprintf(&b, "INSERT INTO akun_kas (id, nama) VALUES (%d, '%s') ON CONFLICT(id) DO UPDATE SET nama=excluded.nama;\n", id, esc(nama))
+		} else {
+			fmt.Fprintf(&b, "INSERT INTO akun_kas (id, nama) VALUES (%d, '%s') ON DUPLICATE KEY UPDATE nama=VALUES(nama);\n", id, esc(nama))
+		}
 	}
 	if err := akunRows.Err(); err != nil {
 		akunRows.Close()
@@ -1461,16 +1491,24 @@ func dumpDatabaseSQL(ctx context.Context, db *sql.DB) (string, error) {
 	for txRows.Next() {
 		var id, akunID, nominal int64
 		var jenis, ket string
-		var tgl time.Time
+		var tgl sqlDate
 		if err := txRows.Scan(&id, &akunID, &jenis, &nominal, &ket, &tgl); err != nil {
 			txRows.Close()
 			return "", err
 		}
-		fmt.Fprintf(
-			&b,
-			"INSERT INTO transaksi (id, akun_id, jenis, nominal, keterangan, tanggal) VALUES (%d, %d, '%s', %d, '%s', '%s') ON DUPLICATE KEY UPDATE akun_id=VALUES(akun_id), jenis=VALUES(jenis), nominal=VALUES(nominal), keterangan=VALUES(keterangan), tanggal=VALUES(tanggal);\n",
-			id, akunID, sqlEscape(jenis), nominal, sqlEscape(ket), tgl.Format("2006-01-02"),
-		)
+		if sqliteMode {
+			fmt.Fprintf(
+				&b,
+				"INSERT INTO transaksi (id, akun_id, jenis, nominal, keterangan, tanggal) VALUES (%d, %d, '%s', %d, '%s', '%s') ON CONFLICT(id) DO UPDATE SET akun_id=excluded.akun_id, jenis=excluded.jenis, nominal=excluded.nominal, keterangan=excluded.keterangan, tanggal=excluded.tanggal;\n",
+				id, akunID, esc(jenis), nominal, esc(ket), tgl.str,
+			)
+		} else {
+			fmt.Fprintf(
+				&b,
+				"INSERT INTO transaksi (id, akun_id, jenis, nominal, keterangan, tanggal) VALUES (%d, %d, '%s', %d, '%s', '%s') ON DUPLICATE KEY UPDATE akun_id=VALUES(akun_id), jenis=VALUES(jenis), nominal=VALUES(nominal), keterangan=VALUES(keterangan), tanggal=VALUES(tanggal);\n",
+				id, akunID, esc(jenis), nominal, esc(ket), tgl.str,
+			)
+		}
 	}
 	if err := txRows.Err(); err != nil {
 		txRows.Close()
@@ -1478,7 +1516,11 @@ func dumpDatabaseSQL(ctx context.Context, db *sql.DB) (string, error) {
 	}
 	txRows.Close()
 
-	b.WriteString("\nSET FOREIGN_KEY_CHECKS=1;\n")
+	if sqliteMode {
+		b.WriteString("\nCOMMIT;\nPRAGMA foreign_keys=ON;\n")
+	} else {
+		b.WriteString("\nSET FOREIGN_KEY_CHECKS=1;\n")
+	}
 	return b.String(), nil
 }
 
@@ -1487,11 +1529,15 @@ func sqlEscape(s string) string {
 	return r.Replace(s)
 }
 
-func runBackupOnce(ctx context.Context, db *sql.DB, dir string, keepCount int) error {
+func sqliteEscape(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\x00", ""), `'`, `''`)
+}
+
+func runBackupOnce(ctx context.Context, db *sql.DB, sqliteMode bool, dir string, keepCount int) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	dump, err := dumpDatabaseSQL(ctx, db)
+	dump, err := dumpDatabaseSQL(ctx, db, sqliteMode)
 	if err != nil {
 		return err
 	}
@@ -1510,11 +1556,11 @@ func runBackupOnce(ctx context.Context, db *sql.DB, dir string, keepCount int) e
 	return nil
 }
 
-func startAutoBackup(ctx context.Context, db *sql.DB, dir string, interval time.Duration) {
+func startAutoBackup(ctx context.Context, db *sql.DB, sqliteMode bool, dir string, interval time.Duration) {
 	todayPattern := filepath.Join(dir, "sikemas-"+time.Now().Format("20060102")+"-*.sql")
 	if existing, _ := filepath.Glob(todayPattern); len(existing) == 0 {
 		bctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		if err := runBackupOnce(bctx, db, dir, 14); err != nil {
+		if err := runBackupOnce(bctx, db, sqliteMode, dir, 14); err != nil {
 			log.Printf("gagal membuat backup awal: %v", err)
 		}
 		cancel()
@@ -1529,7 +1575,7 @@ func startAutoBackup(ctx context.Context, db *sql.DB, dir string, interval time.
 				return
 			case <-ticker.C:
 				bctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-				if err := runBackupOnce(bctx, db, dir, 14); err != nil {
+				if err := runBackupOnce(bctx, db, sqliteMode, dir, 14); err != nil {
 					log.Printf("gagal membuat backup berkala: %v", err)
 				}
 				cancel()
@@ -1539,6 +1585,39 @@ func startAutoBackup(ctx context.Context, db *sql.DB, dir string, interval time.
 }
 
 func openDB() (*sql.DB, error) {
+	if isSQLiteDriver(os.Getenv("DB_DRIVER")) {
+		dbPath := envOrDefault("SQLITE_PATH", "sikemas.db")
+		if dir := filepath.Dir(dbPath); dir != "" && dir != "." {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return nil, err
+			}
+		}
+		db, err := sql.Open("sqlite", dbPath)
+		if err != nil {
+			return nil, err
+		}
+		db.SetMaxOpenConns(1)
+		db.SetMaxIdleConns(1)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		for _, pragma := range []string{
+			`PRAGMA foreign_keys = ON`,
+			`PRAGMA busy_timeout = 5000`,
+			`PRAGMA journal_mode = WAL`,
+		} {
+			if _, err := db.ExecContext(ctx, pragma); err != nil {
+				db.Close()
+				return nil, err
+			}
+		}
+		if err := db.PingContext(ctx); err != nil {
+			db.Close()
+			return nil, err
+		}
+		return db, nil
+	}
+
 	host := envOrDefault("DB_HOST", "127.0.0.1")
 	port := envOrDefault("DB_PORT", "3306")
 	user := envOrDefault("DB_USER", "sikemas")
@@ -1563,45 +1642,84 @@ func openDB() (*sql.DB, error) {
 	return db, nil
 }
 
-func ensureSchema(db *sql.DB) error {
+func sqliteSchemaTableStmts() []string {
+	return []string{
+		`CREATE TABLE IF NOT EXISTS akun_kas (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			nama TEXT NOT NULL UNIQUE
+		)`,
+		`CREATE TABLE IF NOT EXISTS transaksi (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			akun_id INTEGER NOT NULL DEFAULT 1,
+			jenis TEXT NOT NULL CHECK (jenis IN ('modal_awal', 'masuk', 'keluar')),
+			nominal INTEGER NOT NULL CHECK (nominal > 0),
+			keterangan TEXT NOT NULL,
+			tanggal TEXT NOT NULL,
+			FOREIGN KEY (akun_id) REFERENCES akun_kas(id) ON UPDATE CASCADE ON DELETE RESTRICT
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_transaksi_akun_tanggal_id ON transaksi (akun_id, tanggal, id)`,
+		`CREATE INDEX IF NOT EXISTS idx_transaksi_tanggal_id ON transaksi (tanggal, id)`,
+	}
+}
+
+func ensureSchema(db *sql.DB, sqliteFlag ...bool) error {
+	sqliteMode := (len(sqliteFlag) > 0 && sqliteFlag[0]) || isSQLiteDriver(os.Getenv("DB_DRIVER"))
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	stmts := []string{
-		`CREATE TABLE IF NOT EXISTS akun_kas (
-			id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-			nama VARCHAR(80) NOT NULL,
-			PRIMARY KEY (id),
-			UNIQUE KEY uq_akun_nama (nama)
-		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
-		`CREATE TABLE IF NOT EXISTS transaksi (
-			id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-			akun_id BIGINT UNSIGNED NOT NULL DEFAULT 1,
-			jenis ENUM('modal_awal', 'masuk', 'keluar') NOT NULL,
-			nominal BIGINT NOT NULL,
-			keterangan VARCHAR(255) NOT NULL,
-			tanggal DATE NOT NULL,
-			PRIMARY KEY (id),
-			INDEX idx_transaksi_akun_tanggal_id (akun_id, tanggal, id),
-			INDEX idx_transaksi_tanggal_id (tanggal, id),
-			CONSTRAINT chk_transaksi_nominal CHECK (nominal > 0),
-			CONSTRAINT fk_transaksi_akun FOREIGN KEY (akun_id) REFERENCES akun_kas(id) ON UPDATE CASCADE ON DELETE RESTRICT
-		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
-		`CREATE TABLE IF NOT EXISTS pengguna (
-			id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-			username VARCHAR(60) NOT NULL,
-			password_hash VARCHAR(255) NOT NULL,
-			PRIMARY KEY (id),
-			UNIQUE KEY uq_pengguna_username (username)
-		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
-		`CREATE TABLE IF NOT EXISTS sesi (
-			token VARCHAR(64) NOT NULL,
-			pengguna_id BIGINT UNSIGNED NOT NULL,
-			kedaluwarsa DATETIME NOT NULL,
-			PRIMARY KEY (token),
-			INDEX idx_sesi_kedaluwarsa (kedaluwarsa),
-			CONSTRAINT fk_sesi_pengguna FOREIGN KEY (pengguna_id) REFERENCES pengguna(id) ON DELETE CASCADE
-		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+	var stmts []string
+	if sqliteMode {
+		stmts = append(sqliteSchemaTableStmts(),
+			`CREATE TABLE IF NOT EXISTS pengguna (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				username TEXT NOT NULL UNIQUE,
+				password_hash TEXT NOT NULL
+			)`,
+			`CREATE TABLE IF NOT EXISTS sesi (
+				token TEXT PRIMARY KEY,
+				pengguna_id INTEGER NOT NULL,
+				kedaluwarsa TEXT NOT NULL,
+				FOREIGN KEY (pengguna_id) REFERENCES pengguna(id) ON DELETE CASCADE
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_sesi_kedaluwarsa ON sesi (kedaluwarsa)`,
+		)
+	} else {
+		stmts = []string{
+			`CREATE TABLE IF NOT EXISTS akun_kas (
+				id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+				nama VARCHAR(80) NOT NULL,
+				PRIMARY KEY (id),
+				UNIQUE KEY uq_akun_nama (nama)
+			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+			`CREATE TABLE IF NOT EXISTS transaksi (
+				id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+				akun_id BIGINT UNSIGNED NOT NULL DEFAULT 1,
+				jenis ENUM('modal_awal', 'masuk', 'keluar') NOT NULL,
+				nominal BIGINT NOT NULL,
+				keterangan VARCHAR(255) NOT NULL,
+				tanggal DATE NOT NULL,
+				PRIMARY KEY (id),
+				INDEX idx_transaksi_akun_tanggal_id (akun_id, tanggal, id),
+				INDEX idx_transaksi_tanggal_id (tanggal, id),
+				CONSTRAINT chk_transaksi_nominal CHECK (nominal > 0),
+				CONSTRAINT fk_transaksi_akun FOREIGN KEY (akun_id) REFERENCES akun_kas(id) ON UPDATE CASCADE ON DELETE RESTRICT
+			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+			`CREATE TABLE IF NOT EXISTS pengguna (
+				id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+				username VARCHAR(60) NOT NULL,
+				password_hash VARCHAR(255) NOT NULL,
+				PRIMARY KEY (id),
+				UNIQUE KEY uq_pengguna_username (username)
+			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+			`CREATE TABLE IF NOT EXISTS sesi (
+				token VARCHAR(64) NOT NULL,
+				pengguna_id BIGINT UNSIGNED NOT NULL,
+				kedaluwarsa DATETIME NOT NULL,
+				PRIMARY KEY (token),
+				INDEX idx_sesi_kedaluwarsa (kedaluwarsa),
+				CONSTRAINT fk_sesi_pengguna FOREIGN KEY (pengguna_id) REFERENCES pengguna(id) ON DELETE CASCADE
+			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+		}
 	}
 	for _, stmt := range stmts {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
@@ -1619,23 +1737,25 @@ func ensureSchema(db *sql.DB) error {
 		}
 	}
 
-	// Migrasi aman untuk tabel transaksi versi awal yang belum memiliki kolom akun_id
-	var hasAkunID int
-	if err := db.QueryRowContext(ctx, `
-		SELECT COUNT(*)
-		FROM information_schema.COLUMNS
-		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'transaksi' AND COLUMN_NAME = 'akun_id'
-	`).Scan(&hasAkunID); err != nil {
-		return err
-	}
-	if hasAkunID == 0 {
-		if _, err := db.ExecContext(ctx, `
-			ALTER TABLE transaksi
-			ADD COLUMN akun_id BIGINT UNSIGNED NOT NULL DEFAULT 1 AFTER id,
-			ADD INDEX idx_transaksi_akun_tanggal_id (akun_id, tanggal, id),
-			ADD CONSTRAINT fk_transaksi_akun FOREIGN KEY (akun_id) REFERENCES akun_kas(id) ON UPDATE CASCADE ON DELETE RESTRICT
-		`); err != nil {
+	if !sqliteMode {
+		// Migrasi aman untuk tabel transaksi versi awal yang belum memiliki kolom akun_id
+		var hasAkunID int
+		if err := db.QueryRowContext(ctx, `
+			SELECT COUNT(*)
+			FROM information_schema.COLUMNS
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'transaksi' AND COLUMN_NAME = 'akun_id'
+		`).Scan(&hasAkunID); err != nil {
 			return err
+		}
+		if hasAkunID == 0 {
+			if _, err := db.ExecContext(ctx, `
+				ALTER TABLE transaksi
+				ADD COLUMN akun_id BIGINT UNSIGNED NOT NULL DEFAULT 1 AFTER id,
+				ADD INDEX idx_transaksi_akun_tanggal_id (akun_id, tanggal, id),
+				ADD CONSTRAINT fk_transaksi_akun FOREIGN KEY (akun_id) REFERENCES akun_kas(id) ON UPDATE CASCADE ON DELETE RESTRICT
+			`); err != nil {
+				return err
+			}
 		}
 	}
 

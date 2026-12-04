@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -90,6 +92,7 @@ func TestEndToEndWithIsolatedMariaDB(t *testing.T) {
 	if testDB == envOrDefault("DB_NAME", "sikemas") {
 		t.Fatalf("SIKEMAS_TEST_DB tidak boleh sama dengan database utama (%s)", testDB)
 	}
+	t.Setenv("DB_DRIVER", "mysql")
 	t.Setenv("DB_NAME", testDB)
 
 	db, err := openDB()
@@ -98,7 +101,7 @@ func TestEndToEndWithIsolatedMariaDB(t *testing.T) {
 	}
 	defer db.Close()
 
-	if err := ensureSchema(db); err != nil {
+	if err := ensureSchema(db, false); err != nil {
 		t.Fatalf("ensureSchema gagal: %v", err)
 	}
 	clean := func() {
@@ -109,7 +112,29 @@ func TestEndToEndWithIsolatedMariaDB(t *testing.T) {
 	clean()
 	defer clean()
 
-	srv := newAppServer(db)
+	runEndToEndSuite(t, db, false)
+}
+
+func TestEndToEndWithSQLite(t *testing.T) {
+	t.Setenv("DB_DRIVER", "sqlite")
+	t.Setenv("SQLITE_PATH", filepath.Join(t.TempDir(), "sikemas-test.db"))
+
+	db, err := openDB()
+	if err != nil {
+		t.Fatalf("gagal membuka SQLite test DB: %v", err)
+	}
+	defer db.Close()
+
+	if err := ensureSchema(db, true); err != nil {
+		t.Fatalf("ensureSchema SQLite gagal: %v", err)
+	}
+
+	runEndToEndSuite(t, db, true)
+}
+
+func runEndToEndSuite(t *testing.T, db *sql.DB, sqliteMode bool) {
+	t.Helper()
+	srv := newAppServer(db, sqliteMode)
 	h := srv.routes()
 
 	// 1. Belum login harus ditolak (401)

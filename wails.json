@@ -1,0 +1,16 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "SiKeMas",
+  "outputfilename": "SiKeMas",
+  "frontend:dir": "web",
+  "wailsjsdir": "build/wailsjs",
+  "author": {
+    "name": "ragyl.alf"
+  },
+  "info": {
+    "productName": "SiKeMas",
+    "productVersion": "1.2.0",
+    "copyright": "© 2026 SiKeMas. Developed by ragyl.alf.",
+    "comments": "Sistem pencatatan keluar masuk kas offline"
+  }
+}

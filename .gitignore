@@ -10,3 +10,11 @@ android/local.properties
 *.jks
 android/keystore.properties
 dist-apk/
+build/bin/
+build/wailsjs/
+build/windows/
+dist-desktop/
+*.db
+*.db-wal
+*.db-shm
+.desktop_session

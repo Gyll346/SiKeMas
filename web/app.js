@@ -199,6 +199,7 @@
     el.loginView.hidden = loggedIn;
     el.appView.hidden = !loggedIn;
     el.authActions.hidden = !loggedIn;
+    resetPasswordVisibility(el.loginForm);
     if (loggedIn) {
       el.logoutBtn.textContent = "Keluar (" + user.username + ")";
     } else {
@@ -813,6 +814,21 @@
     });
 
     el.exportCsvLink.addEventListener("click", async function (e) {
+      const desktopApp = window.go && window.go.main && window.go.main.DesktopApp;
+      if (desktopApp && typeof desktopApp.SaveCSV === "function") {
+        e.preventDefault();
+        try {
+          const res = await fetch(el.exportCsvLink.href);
+          if (!res.ok) throw new Error("Gagal mengekspor CSV.");
+          const csvText = await res.text();
+          const filename = "sikemas-mutasi-" + todayISO().replace(/-/g, "") + ".csv";
+          const saved = await desktopApp.SaveCSV(filename, csvText);
+          if (saved) showFeedback(el.formFeedback, "File CSV berhasil disimpan.", false);
+        } catch (err) {
+          showFeedback(el.formFeedback, "Gagal mengekspor CSV: " + err.message, true);
+        }
+        return;
+      }
       if (!isOfflineNative()) return;
       e.preventDefault();
       try {
@@ -1106,7 +1122,7 @@
       el.passUsername.focus();
     });
 
-    el.passForm.querySelectorAll(".eye-toggle").forEach(function (btn) {
+    document.querySelectorAll(".eye-toggle").forEach(function (btn) {
       btn.addEventListener("click", function () {
         const input = document.getElementById(btn.dataset.passwordTarget);
         if (!input) return;

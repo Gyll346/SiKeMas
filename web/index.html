@@ -51,7 +51,16 @@
 
         <div class="field">
           <label for="login-password">Password</label>
-          <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+          <div class="password-box">
+            <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+            <button type="button" class="eye-toggle" data-password-target="login-password" data-label="password" aria-pressed="false" aria-label="Tampilkan password">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
+                <circle cx="12" cy="12" r="3"/>
+                <line class="eye-slash" x1="3" y1="3" x2="21" y2="21"/>
+              </svg>
+            </button>
+          </div>
         </div>
 
         <button id="login-submit" type="submit" class="btn btn-primary btn-full">Masuk</button>
@@ -280,7 +289,7 @@
       <p>&copy; 2026 SiKeMas. Developed by ragyl.alf.</p>
       <p class="footer-meta">
         <span class="footer-creds">Akun awal: <code>admin</code> / <code>sikemas123</code> (segera ganti via Ubah Akun)</span>
-        <span class="footer-version tabular">Versi 1.1.2</span>
+        <span class="footer-version tabular">Versi 1.2.0</span>
       </p>
     </div>
   </footer>
