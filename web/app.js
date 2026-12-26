@@ -52,6 +52,7 @@
     filterSampai: "",
     query: "",
     items: [],
+    selectedIds: new Set(),
     totalCocok: 0,
     page: 1,
     editReturnFocus: null,
@@ -119,6 +120,9 @@
     emptyBox: document.getElementById("ledger-empty"),
     emptyText: document.getElementById("ledger-empty-text"),
     emptyActionBtn: document.getElementById("empty-action-btn"),
+    bulkBar: document.getElementById("bulk-bar"),
+    selectAllTx: document.getElementById("select-all-tx"),
+    bulkDeleteBtn: document.getElementById("bulk-delete-btn"),
     tableWrap: document.getElementById("ledger-table-wrap"),
     tbody: document.getElementById("ledger-tbody"),
     paginationWrap: document.getElementById("pagination-wrap"),
@@ -421,9 +425,19 @@
     el.errorBox.hidden = view !== "error";
     el.emptyBox.hidden = view !== "empty";
     el.tableWrap.hidden = view !== "table";
+    el.bulkBar.hidden = view !== "table";
     if (view !== "table") {
       el.paginationWrap.hidden = true;
     }
+  }
+
+  function syncBulkUI() {
+    const count = state.selectedIds.size;
+    el.bulkDeleteBtn.disabled = count === 0;
+    el.bulkDeleteBtn.textContent = "Hapus Terpilih (" + count + ")";
+    const visibleCount = state.items.length;
+    el.selectAllTx.checked = visibleCount > 0 && count === visibleCount;
+    el.selectAllTx.indeterminate = count > 0 && count < visibleCount;
   }
 
   function buildFilterQuery(offset) {
@@ -519,7 +533,9 @@
   }
 
   function renderRows(items, totalAll) {
+    state.selectedIds.clear();
     el.tbody.replaceChildren();
+    syncBulkUI();
     if (state.totalCocok === 0) {
       el.ledgerCountInfo.textContent = "0 transaksi cocok";
     } else {
@@ -545,6 +561,26 @@
     const fragment = document.createDocumentFragment();
     items.forEach(function (item) {
       const tr = document.createElement("tr");
+
+      const tdCheck = document.createElement("td");
+      tdCheck.className = "col-check cell-check";
+      const checkLabel = document.createElement("label");
+      checkLabel.className = "tx-select-label";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.className = "tx-select-cb";
+      cb.value = String(item.id);
+      cb.setAttribute("aria-label", "Pilih transaksi " + item.keterangan);
+      cb.addEventListener("change", function () {
+        if (cb.checked) state.selectedIds.add(item.id);
+        else state.selectedIds.delete(item.id);
+        syncBulkUI();
+      });
+      const checkText = document.createElement("span");
+      checkText.className = "tx-select-text";
+      checkText.textContent = "Pilih";
+      checkLabel.append(cb, checkText);
+      tdCheck.appendChild(checkLabel);
 
       const tdDate = document.createElement("td");
       tdDate.dataset.label = "Tanggal";
@@ -607,11 +643,12 @@
 
       actionBox.append(editBtn, delBtn);
       tdActions.appendChild(actionBox);
-      tr.append(tdDate, tdDetail, tdNominal, tdSaldo, tdActions);
+      tr.append(tdCheck, tdDate, tdDetail, tdNominal, tdSaldo, tdActions);
       fragment.appendChild(tr);
     });
 
     el.tbody.appendChild(fragment);
+    syncBulkUI();
     setLedgerViewState("table");
     renderPagination();
   }
@@ -721,6 +758,18 @@
     el.deleteCancelBtn.focus();
   }
 
+  function openBulkDeleteDialog(ids, triggerEl) {
+    state.deleteTarget = { kind: "bulk", ids: ids };
+    state.deleteReturnFocus = triggerEl;
+    hideFeedback(el.deleteFeedback);
+    el.deleteDialogTitle.textContent = "Hapus Transaksi Terpilih";
+    el.deleteConfirmBtn.textContent = "Ya, Hapus " + ids.length + " Transaksi";
+    el.deleteSummary.textContent =
+      ids.length + " transaksi terpilih akan dihapus sekaligus. Penghapusan dibatalkan otomatis jika saldo salah satu akun akan menjadi negatif.";
+    if (!el.deleteDialog.open) el.deleteDialog.showModal();
+    el.deleteCancelBtn.focus();
+  }
+
   function openDeleteAkunDialog(ak, triggerEl) {
     state.deleteTarget = { kind: "akun", akun: ak };
     state.deleteReturnFocus = triggerEl;
@@ -729,7 +778,7 @@
     el.deleteConfirmBtn.textContent = "Ya, Hapus Akun";
     el.deleteSummary.textContent =
       "Akun \"" + ak.nama + "\" (saldo " + formatRupiah(ak.saldo) + "). Akun hanya dapat dihapus jika belum memiliki transaksi.";
-    el.deleteDialog.showModal();
+    if (!el.deleteDialog.open) el.deleteDialog.showModal();
     el.deleteCancelBtn.focus();
   }
 
@@ -1052,25 +1101,51 @@
       }
     });
 
+    el.selectAllTx.addEventListener("change", function () {
+      const checked = el.selectAllTx.checked;
+      state.selectedIds.clear();
+      el.tbody.querySelectorAll(".tx-select-cb").forEach(function (cb) {
+        cb.checked = checked;
+        if (checked) state.selectedIds.add(Number(cb.value));
+      });
+      syncBulkUI();
+    });
+
+    el.bulkDeleteBtn.addEventListener("click", function () {
+      const ids = Array.from(state.selectedIds);
+      if (ids.length === 0) return;
+      openBulkDeleteDialog(ids, el.bulkDeleteBtn);
+    });
+
     el.deleteConfirmBtn.addEventListener("click", async function () {
-      if (!state.deleteTarget) return;
+      const target = state.deleteTarget;
+      if (!target) return;
       hideFeedback(el.deleteFeedback);
       el.deleteConfirmBtn.disabled = true;
       try {
-        const isAkun = state.deleteTarget.kind === "akun";
-        const url = isAkun
-          ? "/api/akun/" + encodeURIComponent(state.deleteTarget.akun.id)
-          : "/api/transaksi/" + encodeURIComponent(state.deleteTarget.item.id);
-        const res = await apiRequest(url, { method: "DELETE" });
-        if (isAkun && state.filterAkun === String(state.deleteTarget.akun.id)) {
-          state.filterAkun = "semua";
-          el.filterAkun.value = "semua";
+        let res;
+        if (target.kind === "bulk") {
+          res = await apiRequest("/api/transaksi/bulk-delete", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ids: target.ids }),
+          });
+        } else {
+          const isAkun = target.kind === "akun";
+          const url = isAkun
+            ? "/api/akun/" + encodeURIComponent(target.akun.id)
+            : "/api/transaksi/" + encodeURIComponent(target.item.id);
+          res = await apiRequest(url, { method: "DELETE" });
+          if (isAkun && state.filterAkun === String(target.akun.id)) {
+            state.filterAkun = "semua";
+            el.filterAkun.value = "semua";
+          }
         }
         el.deleteDialog.close();
         showFeedback(el.formFeedback, res.message || "Data berhasil dihapus.", false);
         await loadLedger(state.page);
       } catch (err) {
-        showFeedback(el.deleteFeedback, err.message, true);
+        showFeedback(el.deleteFeedback, err && err.message ? err.message : "Gagal menghapus data.", true);
       } finally {
         el.deleteConfirmBtn.disabled = false;
       }

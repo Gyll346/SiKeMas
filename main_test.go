@@ -272,6 +272,38 @@ func runEndToEndSuite(t *testing.T, db *sql.DB, sqliteMode bool) {
 		t.Fatalf("DELETE expected 200, got %d", rDel.Code)
 	}
 
+	// 9b. Hapus massal atomik: gagal jika menyisakan saldo negatif, berhasil jika modal+keluar dihapus bersama
+	rBulkModal := doJSON(http.MethodPost, "/api/transaksi", map[string]any{
+		"akun_id":    2,
+		"jenis":      "modal_awal",
+		"nominal":    200000,
+		"keterangan": "Modal uji massal",
+		"tanggal":    "2026-12-26",
+	})
+	var bm struct {
+		ID int64 `json:"id"`
+	}
+	_ = json.Unmarshal(rBulkModal.Body.Bytes(), &bm)
+	rBulkOut := doJSON(http.MethodPost, "/api/transaksi", map[string]any{
+		"akun_id":    2,
+		"jenis":      "keluar",
+		"nominal":    500000,
+		"keterangan": "Keluar uji massal",
+		"tanggal":    "2026-12-26",
+	})
+	var bo struct {
+		ID int64 `json:"id"`
+	}
+	_ = json.Unmarshal(rBulkOut.Body.Bytes(), &bo)
+	rBulkFail := doJSON(http.MethodPost, "/api/transaksi/bulk-delete", map[string]any{"ids": []int64{bm.ID}})
+	if rBulkFail.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("bulk delete overdraft expected 422, got %d: %s", rBulkFail.Code, rBulkFail.Body.String())
+	}
+	rBulkOk := doJSON(http.MethodPost, "/api/transaksi/bulk-delete", map[string]any{"ids": []int64{bm.ID, bo.ID}})
+	if rBulkOk.Code != http.StatusOK {
+		t.Fatalf("bulk delete pair expected 200, got %d: %s", rBulkOk.Code, rBulkOk.Body.String())
+	}
+
 	// 10. Tambah dan hapus akun kas (akun bertransaksi ditolak 409, akun kosong berhasil 200)
 	rDelBusyAkun := doJSON(http.MethodDelete, "/api/akun/2", nil)
 	if rDelBusyAkun.Code != http.StatusConflict {

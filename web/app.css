@@ -708,6 +708,47 @@ body {
   color: var(--out-fg);
 }
 
+/* Bulk selection */
+.bulk-bar {
+  margin-top: 14px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.bulk-check-label,
+.tx-select-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.bulk-check-label input[type="checkbox"],
+.tx-select-label input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.ledger-table td.cell-check {
+  justify-content: flex-start;
+}
+
+.ledger-table td.cell-check::before {
+  display: none;
+}
+
 /* Ledger table (mobile-first stacked cards -> table >= 760px) */
 .table-wrap {
   margin-top: 16px;
@@ -1044,6 +1085,20 @@ body {
     border-top: 0;
     padding-top: 12px;
     white-space: nowrap;
+  }
+
+  .ledger-table .col-check {
+    width: 56px;
+    text-align: center;
+  }
+
+  .tx-select-text {
+    display: none;
+  }
+
+  .ledger-table td.cell-check .tx-select-label {
+    min-height: 32px;
+    justify-content: center;
   }
 
   .ledger-table .col-num {

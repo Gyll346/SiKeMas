@@ -2,8 +2,8 @@
 
 Aplikasi CRUD pencatatan keluar masuk uang kas berbasis **Go** (server lokal + **MariaDB** via Docker, atau mode **Desktop Windows offline** dengan **Wails + SQLite**), serta tersedia sebagai aplikasi **Android APK offline**.
 
-- **Unduh APK Android (Versi saat ini: `v1.2.0`):** [Download dari GitHub Releases](https://github.com/Gyll346/SiKeMas/releases/latest) (file `SiKeMas-v1.2.0.apk`)
-- **Unduh Desktop Windows (`.exe` offline, Versi `v1.2.0`):** file `SiKeMas-v1.2.0.exe` (via **GitHub Releases**), langsung berjalan tanpa Docker/MariaDB (database SQLite disimpan di `%AppData%\SiKeMas\sikemas.db`).
+- **Unduh APK Android (Versi saat ini: `v1.3.0`):** [Download dari GitHub Releases](https://github.com/Gyll346/SiKeMas/releases/latest) (file `SiKeMas-v1.3.0.apk`)
+- **Unduh Desktop Windows (`.exe` offline, Versi `v1.3.0`):** file `SiKeMas-v1.3.0.exe` (via **GitHub Releases**), langsung berjalan tanpa Docker/MariaDB (database SQLite disimpan di `%AppData%\SiKeMas\sikemas.db`).
 
 ## Fitur Utama
 
@@ -62,7 +62,7 @@ npx.cmd cap sync android
 .\android\gradlew.bat -p android assembleRelease --no-daemon
 ```
 
-File hasil build berada di `android\app\build\outputs\apk\release\app-release.apk` (dan salinan rilis di `dist-apk\SiKeMas-v1.2.0.apk`, ter-ignore dari Git agar riwayat repo tetap ringan). Untuk membagikan versi terbaru, unggah file `.apk` tersebut ke **GitHub Releases** pada tag rilis (misalnya `v1.2.0`).
+File hasil build berada di `android\app\build\outputs\apk\release\app-release.apk` (dan salinan rilis di `dist-apk\SiKeMas-v1.3.0.apk`, ter-ignore dari Git agar riwayat repo tetap ringan). Untuk membagikan versi terbaru, unggah file `.apk` tersebut ke **GitHub Releases** pada tag rilis (misalnya `v1.3.0`).
 
 **Penting untuk update versi:** simpan file `android\sikemas-release.keystore` dan `android\keystore.properties` (tidak ikut ter-commit di git). Saat merilis pembaruan berikutnya, naikkan `versionCode` dan `versionName` di `android\app\build.gradle` lalu sign dengan keystore yang sama agar data kas pengguna tidak hilang saat menimpa `.apk` lama.
 
@@ -74,4 +74,4 @@ Mode desktop memakai **Wails v2** + **SQLite** pure-Go (`modernc.org/sqlite`) se
 wails build -s -clean
 ```
 
-File hasil build berada di `build\bin\SiKeMas.exe` (salinan rilis di `dist-desktop\SiKeMas-v1.2.0.exe`). Data kas desktop dan backup otomatis tersimpan terpisah di `%AppData%\SiKeMas\` sehingga tetap aman saat meng-update file `.exe`.
+File hasil build berada di `build\bin\SiKeMas.exe` (salinan rilis di `dist-desktop\SiKeMas-v1.3.0.exe`). Data kas desktop dan backup otomatis tersimpan terpisah di `%AppData%\SiKeMas\` sehingga tetap aman saat meng-update file `.exe`.

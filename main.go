@@ -199,6 +199,7 @@ func (s *appServer) routes() http.Handler {
 	mux.HandleFunc("POST /api/transfer", s.requireAuth(s.handleTransfer))
 	mux.HandleFunc("PUT /api/transaksi/{id}", s.requireAuth(s.handleUpdateTransaksi))
 	mux.HandleFunc("DELETE /api/transaksi/{id}", s.requireAuth(s.handleDeleteTransaksi))
+	mux.HandleFunc("POST /api/transaksi/bulk-delete", s.requireAuth(s.handleBulkDeleteTransaksi))
 	mux.HandleFunc("GET /api/backup", s.requireAuth(s.handleDownloadBackup))
 
 	webSub, err := fs.Sub(webFS, "web")
@@ -888,6 +889,98 @@ func (s *appServer) handleDeleteTransaksi(w http.ResponseWriter, r *http.Request
 		return http.StatusOK, map[string]any{
 			"id":      id,
 			"message": "Transaksi berhasil dihapus.",
+		}, nil
+	})
+}
+
+func (s *appServer) handleBulkDeleteTransaksi(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		IDs []int64 `json:"ids"`
+	}
+	if err := decodeJSONBody(w, r, &in); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ids := uniqueSortedIDs(in.IDs...)
+	if len(ids) == 0 {
+		writeJSONError(w, http.StatusBadRequest, "Pilih minimal 1 transaksi untuk dihapus.")
+		return
+	}
+	if len(ids) > 500 {
+		writeJSONError(w, http.StatusBadRequest, "Maksimal 500 transaksi dapat dihapus sekaligus.")
+		return
+	}
+
+	placeholders := strings.Repeat("?,", len(ids))
+	placeholders = placeholders[:len(placeholders)-1]
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+
+	readTargets := func(ctx context.Context, tx *sql.Tx, suffix string) (map[int64]int64, []int64, int, error) {
+		rows, err := tx.QueryContext(ctx, `SELECT akun_id, jenis, nominal FROM transaksi WHERE id IN (`+placeholders+`)`+suffix, args...)
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		defer rows.Close()
+		deltas := make(map[int64]int64)
+		var akunIDs []int64
+		count := 0
+		for rows.Next() {
+			var akunID, nominal int64
+			var jenisStr string
+			if err := rows.Scan(&akunID, &jenisStr, &nominal); err != nil {
+				return nil, nil, 0, err
+			}
+			deltas[akunID] += delta(JenisTransaksi(jenisStr), nominal)
+			akunIDs = append(akunIDs, akunID)
+			count++
+		}
+		return deltas, uniqueSortedIDs(akunIDs...), count, rows.Err()
+	}
+
+	s.withLedgerTx(w, r, func(ctx context.Context, tx *sql.Tx) (int, any, error) {
+		_, akunIDs, count, err := readTargets(ctx, tx, "")
+		if err != nil {
+			return http.StatusInternalServerError, nil, errors.New("Gagal membaca transaksi terpilih.")
+		}
+		if count == 0 {
+			return http.StatusNotFound, nil, errors.New("Transaksi terpilih tidak ditemukan.")
+		}
+
+		akunMap, err := s.lockAccounts(ctx, tx, akunIDs...)
+		if err != nil {
+			return http.StatusInternalServerError, nil, errors.New("Gagal mengunci akun kas.")
+		}
+		deltas, lockedAkunIDs, count, err := readTargets(ctx, tx, s.forUpdate())
+		if err != nil {
+			return http.StatusInternalServerError, nil, errors.New("Gagal mengunci transaksi terpilih.")
+		}
+		if count == 0 {
+			return http.StatusNotFound, nil, errors.New("Transaksi terpilih tidak ditemukan.")
+		}
+
+		balances, err := s.fetchLockedAccountBalances(ctx, tx, lockedAkunIDs...)
+		if err != nil {
+			return http.StatusInternalServerError, nil, errors.New("Gagal menghitung saldo akun.")
+		}
+		for akunID, removedDelta := range deltas {
+			nextSaldo := balances[akunID] - removedDelta
+			if nextSaldo < 0 {
+				return http.StatusUnprocessableEntity, nil, fmt.Errorf(
+					"Transaksi terpilih tidak dapat dihapus karena saldo akun %s akan menjadi negatif (Rp %d).",
+					akunMap[akunID], nextSaldo,
+				)
+			}
+		}
+
+		if _, err := tx.ExecContext(ctx, `DELETE FROM transaksi WHERE id IN (`+placeholders+`)`, args...); err != nil {
+			return http.StatusInternalServerError, nil, errors.New("Gagal menghapus transaksi terpilih.")
+		}
+		return http.StatusOK, map[string]any{
+			"deleted": count,
+			"message": fmt.Sprintf("%d transaksi berhasil dihapus.", count),
 		}, nil
 	})
 }
